@@ -34,6 +34,8 @@ export const vastraOrderSchema = z.object({
     .string({ error: "Enter a mobile number" })
     .regex(MOBILE_E164, "Enter a valid mobile number"),
   wants: z.boolean({ error: "Choose yes or no" }),
+  /** From POST /otp/verify: proves `mobile` was verified on WhatsApp. */
+  verificationToken: z.string().trim().max(200).optional(),
 });
 
 export type VastraOrderInput = z.infer<typeof vastraOrderSchema>;

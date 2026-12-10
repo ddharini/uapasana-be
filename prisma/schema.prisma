@@ -1146,6 +1146,9 @@ model VastraOrder {
 
   /// "self" from the public link, "staff" from the desk.
   source  String
+  /// The number was proved with a WhatsApp code (required on the public link
+  /// since 2026-12-11). Absent on the few answers sent before that.
+  mobileVerified Boolean?
   /// How many times the same person sent the form. 1 on the first.
   answers Int    @default(1)
 

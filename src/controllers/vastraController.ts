@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 
+import { MOBILE_OTP_REQUIRED, peekVerificationToken } from "../lib/otp";
 import { MAX_NAMES_PER_NUMBER, nameKeyOf, vastraOrderSchema } from "../lib/vastra";
 import { can } from "../middlewares/authMiddleware";
 import { prisma } from "../utils/db";
@@ -31,9 +32,27 @@ const isObjectId = (id: string) => /^[a-f\d]{24}$/i.test(id);
 const submit = async (req: Request, res: Response): Promise<void> => {
   const parsed = vastraOrderSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues);
-  const { name, mobile, wants } = parsed.data;
+  const { name, mobile, wants, verificationToken } = parsed.data;
   const nameKey = nameKeyOf(name);
   const atDesk = can(req, "vastra.view");
+
+  // The number must be proved with a WhatsApp code (owner, 2026-12-11).
+  // Peeked, not spent: a family shares one phone and answers once each, and
+  // a second code per person would cost money and patience for nothing — the
+  // token is bound to this number and lapses after OTP_TOKEN_TTL_HOURS anyway.
+  if (
+    !atDesk &&
+    MOBILE_OTP_REQUIRED &&
+    !(verificationToken && (await peekVerificationToken(verificationToken, mobile)))
+  ) {
+    res.status(400).json({
+      success: false,
+      code: "MOBILE_NOT_VERIFIED",
+      message: "Verify your mobile number with the WhatsApp code, then submit again.",
+      errors: [{ path: "mobile", message: "Verify this number" }],
+    });
+    return;
+  }
 
   const existing = await prisma.vastraOrder.findUnique({
     where: { mobile_nameKey: { mobile, nameKey } },
@@ -55,8 +74,15 @@ const submit = async (req: Request, res: Response): Promise<void> => {
   // a P2002 on the unique (mobile, nameKey) index.
   const order = await prisma.vastraOrder.upsert({
     where: { mobile_nameKey: { mobile, nameKey } },
-    create: { name, nameKey, mobile, wants, source: atDesk ? "staff" : "self" },
-    update: { name, wants, answers: { increment: 1 } },
+    create: {
+      name,
+      nameKey,
+      mobile,
+      wants,
+      source: atDesk ? "staff" : "self",
+      mobileVerified: !atDesk,
+    },
+    update: { name, wants, answers: { increment: 1 }, ...(atDesk ? {} : { mobileVerified: true }) },
   });
   res.status(existing ? 200 : 201).json({
     success: true,
