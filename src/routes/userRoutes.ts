@@ -1,5 +1,6 @@
 import express from "express";
 import { userController } from "../controllers/userController";
+import { accessController } from "../controllers/accessController";
 import { protect } from "../middlewares/authMiddleware";
 
 export const userRouter = express.Router();
@@ -92,3 +93,18 @@ userRouter.post("/delete", deleteAccount);
  *         description: NOT_DELETED — nothing to restore
  */
 userRouter.post("/restore", restoreAccount);
+
+/**
+ * @openapi
+ * /users/me/access:
+ *   get:
+ *     summary: The signed-in person's role and permissions
+ *     description: >
+ *       What the frontend uses to show or hide screens and buttons. The server
+ *       checks every action again; this only decides what is drawn.
+ *     tags: [Users]
+ *     responses:
+ *       200:
+ *         description: "`{ role, mandal, label, permissions }`"
+ */
+userRouter.get("/me/access", accessController.myAccess);

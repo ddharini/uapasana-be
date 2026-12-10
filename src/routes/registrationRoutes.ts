@@ -1,7 +1,7 @@
 import express from "express";
 
 import { registrationController } from "../controllers/registrationController";
-import { optionalSession, protect, requireReviewer, requireStaff } from "../middlewares/authMiddleware";
+import { optionalSession, protect, requirePermission, requireTeam } from "../middlewares/authMiddleware";
 
 export const registrationRouter = express.Router();
 
@@ -129,7 +129,7 @@ registrationRouter.get("/pdf/:token", pdf);
 
 // Everything below holds devotees' personal details: the desk only, and a
 // sanchalak only for their mandal.
-registrationRouter.use(protect, requireStaff);
+registrationRouter.use(protect, requireTeam);
 
 /**
  * @openapi
@@ -145,7 +145,7 @@ registrationRouter.use(protect, requireStaff);
  *       403:
  *         description: NOT_STAFF — signed in without the staff role
  */
-registrationRouter.get("/", list);
+registrationRouter.get("/", requirePermission("registrations.view"), list);
 
 /**
  * @openapi
@@ -160,7 +160,7 @@ registrationRouter.get("/", list);
  *       200:
  *         description: Summaries — code, name, people, status, mandal
  */
-registrationRouter.get("/lookup", lookup);
+registrationRouter.get("/lookup", requirePermission("registrations.view"), lookup);
 
 /**
  * @openapi
@@ -179,7 +179,7 @@ registrationRouter.get("/lookup", lookup);
  *       404:
  *         description: NOT_FOUND
  */
-registrationRouter.get("/:id", getOne);
+registrationRouter.get("/:id", requirePermission("registrations.view"), getOne);
 
 /**
  * @openapi
@@ -208,7 +208,7 @@ registrationRouter.get("/:id", getOne);
  *       404:
  *         description: NOT_FOUND
  */
-registrationRouter.patch("/:id/status", requireReviewer, setStatus);
+registrationRouter.patch("/:id/status", requirePermission("registrations.status"), setStatus);
 
 /**
  * @openapi
@@ -235,4 +235,4 @@ registrationRouter.patch("/:id/status", requireReviewer, setStatus);
  *           active registration; `errors` points at each person's mobile,
  *           `people` says where each number is (only numbers new to this registration are checked)
  */
-registrationRouter.patch("/:id", update);
+registrationRouter.patch("/:id", requirePermission("registrations.edit"), update);

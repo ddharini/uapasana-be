@@ -7,7 +7,8 @@ import { registrationChangesController } from "../controllers/registrationChange
 import { assistantController } from "../controllers/assistantController";
 import { adminWhatsAppController } from "../controllers/adminWhatsAppController";
 import { adminBroadcastsController } from "../controllers/adminBroadcastsController";
-import { protect, requireAdmin } from "../middlewares/authMiddleware";
+import { accessController } from "../controllers/accessController";
+import { protect, requirePermission, requireSuperAdmin, requireTeam } from "../middlewares/authMiddleware";
 
 export const adminRouter = express.Router();
 
@@ -20,10 +21,11 @@ const { getMe } = adminController;
  *   description: Admin-only endpoints, gated by an admin role on the caller
  */
 
-// Every route below requires both a valid session AND an admin role. There is
-// no self-serve way to acquire that role — see the comment on `User.role` in
+// Every route below requires a valid session AND a team role (Super Admin,
+// Admin or Sanchalak), then its own permission (lib/permissions.ts). There is
+// no self-serve way to acquire a role — see the comment on `User.role` in
 // schema.prisma.
-adminRouter.use(protect, requireAdmin);
+adminRouter.use(protect, requireTeam);
 
 /**
  * @openapi
@@ -80,7 +82,7 @@ const { listAll: listUsers, getOne: getUser } = adminUsersController;
  *       200:
  *         description: A page of users
  */
-adminRouter.get("/users", listUsers);
+adminRouter.get("/users", requirePermission("team.view"), listUsers);
 
 /**
  * @openapi
@@ -99,13 +101,13 @@ adminRouter.get("/users", listUsers);
  *       404:
  *         description: Unknown user id (`UNKNOWN_USER`)
  */
-adminRouter.get("/users/:id", getUser);
+adminRouter.get("/users/:id", requirePermission("team.view"), getUser);
 
 /**
  * @openapi
  * tags:
  *   name: Admin Team
- *   description: Who the admins are, and inviting more of them
+ *   description: Who is on the team, and inviting more people
  */
 const { listTeam, createInvite, revokeInvite } = adminInvitesController;
 
@@ -113,19 +115,19 @@ const { listTeam, createInvite, revokeInvite } = adminInvitesController;
  * @openapi
  * /admin/team:
  *   get:
- *     summary: Current admins and pending invites
+ *     summary: The team and pending invites
  *     tags: [Admin Team]
  *     responses:
  *       200:
- *         description: "`{ admins, invites, delivery }` — admins oldest first, pending invites newest first, and whether email and WhatsApp sending are configured"
+ *         description: "`{ admins, invites, delivery }` — every team member (Super Admin first, then oldest first, each with `hasExceptions`), pending invites newest first, and whether email and WhatsApp sending are configured"
  */
-adminRouter.get("/team", listTeam);
+adminRouter.get("/team", requirePermission("team.view"), listTeam);
 
 /**
  * @openapi
  * /admin/invites:
  *   post:
- *     summary: Invite someone to be an admin, by email or mobile
+ *     summary: Invite someone as an admin (Super Admin only) or a sanchalak, by email or mobile
  *     description: >
  *       Creates a single-use link that expires in 7 days and revokes any earlier
  *       pending link for the same address, then sends it — by email (Resend)
@@ -155,8 +157,10 @@ adminRouter.get("/team", listTeam);
  *         description: VALIDATION_ERROR
  *       409:
  *         description: ALREADY_ADMIN — that email already belongs to an admin
+ *       403:
+ *         description: NOT_SUPER_ADMIN (inviting an admin) or NO_PERMISSION (a sanchalak, without `team.sanchalaks`)
  */
-adminRouter.post("/invites", createInvite);
+adminRouter.post("/invites", requirePermission("team.view"), createInvite);
 
 /**
  * @openapi
@@ -175,7 +179,7 @@ adminRouter.post("/invites", createInvite);
  *       404:
  *         description: NOT_FOUND — no pending invite with that id
  */
-adminRouter.delete("/invites/:id", revokeInvite);
+adminRouter.delete("/invites/:id", requirePermission("team.view"), revokeInvite);
 
 const {
   status: sampleDataStatus,
@@ -209,9 +213,9 @@ const {
  *       200:
  *         description: "`{ removed, count }`"
  */
-adminRouter.get("/sample-data", sampleDataStatus);
-adminRouter.post("/sample-data", addSampleData);
-adminRouter.delete("/sample-data", removeSampleData);
+adminRouter.get("/sample-data", requirePermission("dummy.manage"), sampleDataStatus);
+adminRouter.post("/sample-data", requirePermission("dummy.manage"), addSampleData);
+adminRouter.delete("/sample-data", requirePermission("dummy.manage"), removeSampleData);
 
 /**
  * @openapi
@@ -242,7 +246,7 @@ adminRouter.delete("/sample-data", removeSampleData);
  *       200:
  *         description: "`{ changes, total, page, pageSize }`"
  */
-adminRouter.get("/registration-changes", registrationChangesController.list);
+adminRouter.get("/registration-changes", requirePermission("logs.view"), registrationChangesController.list);
 
 /**
  * @openapi
@@ -269,7 +273,7 @@ adminRouter.get("/registration-changes", registrationChangesController.list);
  *       200:
  *         description: "`{ messages, total, page, pageSize }`"
  */
-adminRouter.get("/whatsapp/messages", adminWhatsAppController.listMessages);
+adminRouter.get("/whatsapp/messages", requirePermission("whatsapp.view"), adminWhatsAppController.listMessages);
 
 /**
  * @openapi
@@ -293,7 +297,7 @@ adminRouter.get("/whatsapp/messages", adminWhatsAppController.listMessages);
  *       200:
  *         description: "`{ replies, total, page, pageSize }`"
  */
-adminRouter.get("/whatsapp/replies", adminWhatsAppController.listReplies);
+adminRouter.get("/whatsapp/replies", requirePermission("whatsapp.view"), adminWhatsAppController.listReplies);
 
 /**
  * @openapi
@@ -319,7 +323,7 @@ adminRouter.get("/whatsapp/replies", adminWhatsAppController.listReplies);
  *       502: { description: TEMPLATES_UNAVAILABLE — Meta did not answer }
  *       503: { description: WHATSAPP_NOT_CONFIGURED }
  */
-adminRouter.get("/broadcasts/templates", adminBroadcastsController.templates);
+adminRouter.get("/broadcasts/templates", requirePermission("messages.send"), adminBroadcastsController.templates);
 
 /**
  * @openapi
@@ -361,8 +365,8 @@ adminRouter.get("/broadcasts/templates", adminBroadcastsController.templates);
  *       201: { description: "Started: the same, plus `id`" }
  *       400: { description: VALIDATION_ERROR, TEMPLATE_UNAVAILABLE, NO_RECIPIENTS, TOO_MANY_RECIPIENTS, MESSAGE_TOO_LONG }
  */
-adminRouter.get("/broadcasts", adminBroadcastsController.list);
-adminRouter.post("/broadcasts", adminBroadcastsController.create);
+adminRouter.get("/broadcasts", requirePermission("messages.send"), adminBroadcastsController.list);
+adminRouter.post("/broadcasts", requirePermission("messages.send"), adminBroadcastsController.create);
 
 /**
  * @openapi
@@ -376,7 +380,7 @@ adminRouter.post("/broadcasts", adminBroadcastsController.create);
  *       200: { description: The send }
  *       404: { description: NOT_FOUND }
  */
-adminRouter.get("/broadcasts/:id", adminBroadcastsController.getOne);
+adminRouter.get("/broadcasts/:id", requirePermission("messages.send"), adminBroadcastsController.getOne);
 
 /**
  * @openapi
@@ -391,7 +395,7 @@ adminRouter.get("/broadcasts/:id", adminBroadcastsController.getOne);
  *     responses:
  *       200: { description: "`{ recipients, total, page, pageSize }`" }
  */
-adminRouter.get("/broadcasts/:id/recipients", adminBroadcastsController.recipients);
+adminRouter.get("/broadcasts/:id/recipients", requirePermission("messages.send"), adminBroadcastsController.recipients);
 
 /**
  * @openapi
@@ -413,8 +417,8 @@ adminRouter.get("/broadcasts/:id/recipients", adminBroadcastsController.recipien
  *       200: { description: Sending again }
  *       409: { description: NOT_PAUSED }
  */
-adminRouter.post("/broadcasts/:id/stop", adminBroadcastsController.stop);
-adminRouter.post("/broadcasts/:id/resume", adminBroadcastsController.resume);
+adminRouter.post("/broadcasts/:id/stop", requirePermission("messages.send"), adminBroadcastsController.stop);
+adminRouter.post("/broadcasts/:id/resume", requirePermission("messages.send"), adminBroadcastsController.resume);
 
 /**
  * @openapi
@@ -448,8 +452,8 @@ adminRouter.post("/broadcasts/:id/resume", adminBroadcastsController.resume);
  *       503:
  *         description: AI_NOT_CONFIGURED — ANTHROPIC_API_KEY is not set
  */
-adminRouter.get("/assistant", assistantController.status);
-adminRouter.post("/assistant", assistantController.turn);
+adminRouter.get("/assistant", requirePermission("assistant.use"), assistantController.status);
+adminRouter.post("/assistant", requirePermission("assistant.use"), assistantController.turn);
 
 /**
  * @openapi
@@ -489,8 +493,144 @@ adminRouter.post("/assistant", assistantController.turn);
  *       200:
  *         description: "`[{ id, question, title, card, askedByName, askedAt, timesAsked }]`"
  */
-adminRouter.get("/assistant/chats", assistantController.listChats);
-adminRouter.post("/assistant/chats", assistantController.createChat);
-adminRouter.get("/assistant/chats/:id", assistantController.getChat);
-adminRouter.delete("/assistant/chats/:id", assistantController.deleteChat);
-adminRouter.get("/assistant/team", assistantController.team);
+adminRouter.get("/assistant/chats", requirePermission("assistant.use"), assistantController.listChats);
+adminRouter.post("/assistant/chats", requirePermission("assistant.use"), assistantController.createChat);
+adminRouter.get("/assistant/chats/:id", requirePermission("assistant.use"), assistantController.getChat);
+adminRouter.delete("/assistant/chats/:id", requirePermission("assistant.use"), assistantController.deleteChat);
+adminRouter.get("/assistant/team", requirePermission("assistant.use"), assistantController.team);
+
+/**
+ * @openapi
+ * tags:
+ *   name: Access
+ *   description: >
+ *     Roles and permissions. Admins are managed by the Super Admin only;
+ *     sanchalaks also by anyone with `team.sanchalaks`. Nobody changes their
+ *     own access or the Super Admin's.
+ */
+const {
+  updateMember,
+  removeMember,
+  getPermissions,
+  setRolePermissions,
+  resetRolePermissions,
+  getMemberPermissions,
+  setMemberPermissions,
+  listChanges,
+} = accessController;
+
+/**
+ * @openapi
+ * /admin/team/{id}:
+ *   patch:
+ *     summary: Change a team member's role or mandal
+ *     description: >
+ *       `{ role?: "admin" | "sanchalak", mandal? }`. Changing the role clears
+ *       the person's own permission exceptions. Logged.
+ *     tags: [Access]
+ *     responses:
+ *       200:
+ *         description: "`{ id, role, mandal }`"
+ *       400:
+ *         description: VALIDATION_ERROR
+ *       403:
+ *         description: NOT_ALLOWED (yourself, or the Super Admin), NOT_SUPER_ADMIN (an admin), NO_PERMISSION
+ *       404:
+ *         description: NOT_FOUND — not on the team
+ *   delete:
+ *     summary: Remove a team member's access
+ *     description: Back to no access, exceptions cleared, signed out everywhere. Logged.
+ *     tags: [Access]
+ *     responses:
+ *       200:
+ *         description: "`{ id }`"
+ *       403:
+ *         description: NOT_ALLOWED, NOT_SUPER_ADMIN or NO_PERMISSION
+ *       404:
+ *         description: NOT_FOUND
+ */
+adminRouter.patch("/team/:id", requirePermission("team.view"), updateMember);
+adminRouter.delete("/team/:id", requirePermission("team.view"), removeMember);
+
+/**
+ * @openapi
+ * /admin/team/{id}/permissions:
+ *   get:
+ *     summary: One person's permissions — from their role, their exceptions, and the result (Super Admin)
+ *     tags: [Access]
+ *     responses:
+ *       200:
+ *         description: "`{ role, fromRole, grants, revokes, permissions, updatedByName, updatedAt }`"
+ *       403:
+ *         description: NOT_SUPER_ADMIN
+ *   put:
+ *     summary: Set one person's exceptions (Super Admin)
+ *     description: >
+ *       `{ grants, revokes }`. Grants the role already gives and revokes of
+ *       what it does not are dropped; both empty removes the exceptions. Logged.
+ *     tags: [Access]
+ *     responses:
+ *       200:
+ *         description: "`{ grants, revokes, permissions }`"
+ *       403:
+ *         description: NOT_SUPER_ADMIN
+ *       409:
+ *         description: NOT_ALLOWED — the Super Admin has no exceptions
+ */
+adminRouter.get("/team/:id/permissions", requireSuperAdmin, getMemberPermissions);
+adminRouter.put("/team/:id/permissions", requireSuperAdmin, setMemberPermissions);
+
+/**
+ * @openapi
+ * /admin/permissions:
+ *   get:
+ *     summary: Every permission, and what Admin and Sanchalak hold (Super Admin)
+ *     tags: [Access]
+ *     responses:
+ *       200:
+ *         description: "`{ catalogue, roles: [{ role, permissions, defaults, isDefault, updatedByName, updatedAt }] }`"
+ *       403:
+ *         description: NOT_SUPER_ADMIN
+ */
+adminRouter.get("/permissions", requireSuperAdmin, getPermissions);
+
+/**
+ * @openapi
+ * /admin/permissions/{role}:
+ *   put:
+ *     summary: Set a role's permissions (Super Admin)
+ *     description: >
+ *       `{ permissions }`, the whole set, for "admin" or "sanchalak". Keys the
+ *       role may not hold and keys missing a prerequisite are dropped; the
+ *       answer is what was saved. Takes effect on everyone's next request. Logged.
+ *     tags: [Access]
+ *     responses:
+ *       200:
+ *         description: "`{ role, permissions }`"
+ *       404:
+ *         description: NOT_FOUND — not an editable role
+ *   delete:
+ *     summary: Reset a role to its default permissions (Super Admin)
+ *     tags: [Access]
+ *     responses:
+ *       200:
+ *         description: "`{ role, permissions }`"
+ */
+adminRouter.put("/permissions/:role", requireSuperAdmin, setRolePermissions);
+adminRouter.delete("/permissions/:role", requireSuperAdmin, resetRolePermissions);
+
+/**
+ * @openapi
+ * /admin/access-changes:
+ *   get:
+ *     summary: Who changed whose access, newest first, 50 a page (Super Admin)
+ *     tags: [Access]
+ *     parameters:
+ *       - in: query
+ *         name: page
+ *         schema: { type: integer }
+ *     responses:
+ *       200:
+ *         description: "`{ items, total, page, pageSize }`"
+ */
+adminRouter.get("/access-changes", requireSuperAdmin, listChanges);

@@ -12,10 +12,14 @@ import {
 } from "../lib/invites";
 import { WHATSAPP_TEMPLATES, isWhatsAppConfigured, sendWhatsAppTemplate } from "../lib/whatsapp";
 import { prisma } from "../utils/db";
+import { logChange, mayManage } from "./accessController";
 
 /**
- * The admin team: who is an admin, who has been invited, and sending and
- * revoking invites. Everything here runs behind `protect` + `requireAdmin`.
+ * The team: who is on it, who has been invited, and sending and revoking
+ * invites. Everything here runs behind `protect` + `requireTeam` +
+ * `team.view`. Inviting or revoking an admin is the Super Admin's alone; a
+ * sanchalak, the Super Admin's or anyone's with `team.sanchalaks`
+ * (`mayManage`).
  *
  * The other side — opening the link and accepting it — is inviteController.ts.
  */
@@ -31,14 +35,15 @@ function validationError(res: Response, issues: { path: PropertyKey[]; message: 
 }
 
 /**
- * Current admins, oldest first, every invite still waiting to be accepted, and
- * which channels the server can deliver on — so the screen can say "we send
- * it" or "you send it" before the admin picks one.
+ * The team, Super Admin first and then oldest first, every invite still
+ * waiting to be accepted, and which channels the server can deliver on — so
+ * the screen can say "we send it" or "you send it" before the admin picks one.
+ * `hasExceptions` marks people with their own permission exceptions.
  */
 const listTeam = async (_req: Request, res: Response): Promise<void> => {
-  const [admins, invites] = await Promise.all([
+  const [members, invites, exceptions] = await Promise.all([
     prisma.user.findMany({
-      where: { role: { in: ["admin", "sanchalak"] } },
+      where: { role: { in: ["super_admin", "admin", "sanchalak"] } },
       select: { id: true, name: true, email: true, image: true, role: true, mandal: true, createdAt: true },
       orderBy: { createdAt: "asc" },
     }),
@@ -46,7 +51,13 @@ const listTeam = async (_req: Request, res: Response): Promise<void> => {
       where: { status: "pending" },
       orderBy: { createdAt: "desc" },
     }),
+    prisma.userPermissions.findMany({ select: { userId: true } }),
   ]);
+  const withExceptions = new Set(exceptions.map(e => e.userId));
+  const rank = (role: string) => (role === "super_admin" ? 0 : 1);
+  const admins = members
+    .sort((a, b) => rank(a.role) - rank(b.role))
+    .map(m => ({ ...m, hasExceptions: withExceptions.has(m.id) }));
 
   res.status(200).json({
     success: true,
@@ -72,6 +83,7 @@ const createInvite = async (req: Request, res: Response): Promise<void> => {
   const parsed = createInviteSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues);
   const input = parsed.data;
+  if (!mayManage(req, res, input.role)) return;
 
   if (input.channel === "email") {
     const existing = await prisma.user.findUnique({
@@ -80,7 +92,7 @@ const createInvite = async (req: Request, res: Response): Promise<void> => {
     });
     // An admin is never invited down to sanchalak, and nobody is invited to
     // what they already are.
-    if (existing?.role === "admin") {
+    if (existing?.role === "admin" || existing?.role === "super_admin") {
       res.status(409).json({ success: false, code: "ALREADY_ADMIN", message: `${input.email} is already an admin.` });
       return;
     }
@@ -118,6 +130,13 @@ const createInvite = async (req: Request, res: Response): Promise<void> => {
       invitedById: req.user.id,
       invitedByName: req.user.name,
     },
+  });
+
+  await logChange(req, {
+    kind: "invite",
+    targetName: input.name || (input.channel === "email" ? input.email : input.mobile),
+    role: input.role,
+    after: { role: input.role, mandal, channel: input.channel },
   });
 
   const url = inviteUrl(token);
@@ -176,6 +195,13 @@ const revokeInvite = async (req: Request, res: Response): Promise<void> => {
     return;
   }
 
+  const invite = await prisma.adminInvite.findFirst({ where: { id, status: "pending" } });
+  if (!invite) {
+    res.status(404).json({ success: false, code: "NOT_FOUND", message: "No pending invite with that id" });
+    return;
+  }
+  if (!mayManage(req, res, invite.role)) return;
+
   const { count } = await prisma.adminInvite.updateMany({
     where: { id, status: "pending" },
     data: { status: "revoked" },
@@ -184,6 +210,12 @@ const revokeInvite = async (req: Request, res: Response): Promise<void> => {
     res.status(404).json({ success: false, code: "NOT_FOUND", message: "No pending invite with that id" });
     return;
   }
+  await logChange(req, {
+    kind: "invite_revoked",
+    targetName: invite.name || invite.email || invite.mobile,
+    role: invite.role,
+    before: { role: invite.role, mandal: invite.mandal, channel: invite.channel },
+  });
 
   res.status(200).json({ success: true, data: { id } });
 };

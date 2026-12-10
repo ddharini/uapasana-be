@@ -4,8 +4,8 @@ import { guestController } from "../controllers/guestController";
 import {
   optionalSession,
   protect,
-  requireReviewer,
-  requireStaff,
+  requirePermission,
+  requireTeam,
 } from "../middlewares/authMiddleware";
 
 export const guestRouter = express.Router();
@@ -43,7 +43,7 @@ const { create, list, getOne, update, remove } = guestController;
 guestRouter.post("/", optionalSession, create);
 
 // Everything below is the desk: a sanchalak only for their mandal.
-guestRouter.use(protect, requireStaff);
+guestRouter.use(protect, requireTeam);
 
 /**
  * @openapi
@@ -55,7 +55,7 @@ guestRouter.use(protect, requireStaff);
  *       200:
  *         description: All entries the viewer may see
  */
-guestRouter.get("/", list);
+guestRouter.get("/", requirePermission("guests.view"), list);
 
 /**
  * @openapi
@@ -85,6 +85,6 @@ guestRouter.get("/", list);
  *       404:
  *         description: NOT_FOUND
  */
-guestRouter.get("/:id", getOne);
-guestRouter.patch("/:id", update);
-guestRouter.delete("/:id", requireReviewer, remove);
+guestRouter.get("/:id", requirePermission("guests.view"), getOne);
+guestRouter.patch("/:id", requirePermission("guests.view"), update);
+guestRouter.delete("/:id", requirePermission("guests.delete"), remove);

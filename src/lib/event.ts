@@ -8,7 +8,7 @@
  * mandal that does not exist. Change both together.
  */
 
-/** Team roles an admin can invite. */
+/** Roles an invite can give. Never "super_admin": that is `pnpm grant-role` only. */
 export const INVITE_ROLES = ["admin", "sanchalak"] as const;
 export type InviteRole = (typeof INVITE_ROLES)[number];
 

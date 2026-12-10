@@ -56,6 +56,8 @@ export const dailyLimit = () => Number(process.env.WA_DAILY_LIMIT) || 250;
 export type SendableLanguage = {
   code: string;
   header?: string;
+  /** The header is a picture: each send needs one (the compose screen asks for it). */
+  headerImage?: boolean;
   body: string;
   footer?: string;
   /** Labels of its buttons, for the preview. */
@@ -74,8 +76,10 @@ export type SendableTemplate = {
  * The templates that can be sent from here, grouped by name: approved,
  * Utility or Marketing (codes are sent by the registration form, not from
  * here), numbered blanks, and blanks in the body only. A blank in a header or
- * a button, or a picture header, needs a value this screen does not collect,
- * so those templates are left out rather than failing on send.
+ * a button, or a video, document or location header, needs a value this
+ * screen does not collect, so those templates are left out rather than
+ * failing on send. An image header is allowed (2026-12-10): the screen asks
+ * for the picture and every message of the send carries it.
  */
 export function sendableTemplates(templates: MetaTemplate[]): SendableTemplate[] {
   const byName = new Map<string, SendableTemplate>();
@@ -87,13 +91,16 @@ export function sendableTemplates(templates: MetaTemplate[]): SendableTemplate[]
     const footer = t.components.find(c => c.type === "FOOTER");
     const buttons = t.components.find(c => c.type === "BUTTONS")?.buttons ?? [];
     if (!body?.text) continue;
-    if (header && (header.format !== "TEXT" || /\{\{/.test(header.text ?? ""))) continue;
+    const imageHeader = header?.format === "IMAGE";
+    if (header && !imageHeader && (header.format !== "TEXT" || /\{\{/.test(header.text ?? "")))
+      continue;
     if (buttons.some(b => /\{\{/.test(b.url ?? ""))) continue;
 
     const numbers = [...body.text.matchAll(/\{\{(\d+)\}\}/g)].map(m => Number(m[1]));
     const language: SendableLanguage = {
       code: t.language,
-      header: header?.text,
+      header: imageHeader ? undefined : header?.text,
+      ...(imageHeader ? { headerImage: true } : {}),
       body: body.text,
       footer: footer?.text,
       buttons: buttons.map(b => b.text ?? "").filter(Boolean),
@@ -320,6 +327,7 @@ export async function runBroadcast(id: string) {
         template: broadcast.template,
         languageCode: broadcast.language,
         body: next.values,
+        image: broadcast.headerImageId ? { id: broadcast.headerImageId } : undefined,
         category: broadcast.category,
         usage: { endpoint: "whatsapp:broadcast", userId: broadcast.createdById },
       });

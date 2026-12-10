@@ -143,16 +143,25 @@ export function toWhatsAppNumber(phone: string): string {
 /** A file already uploaded to Meta (`uploadWhatsAppMedia`), for a template's document header. */
 export type TemplateDocument = { id: string; filename: string };
 
+/** A picture already uploaded to Meta (`uploadWhatsAppMedia`), for a template's image header. */
+export type TemplateImage = { id: string };
+
 /**
- * The Cloud API's `components` for a template: a document header when there
- * is one, body values in order, then one URL-button value.
+ * The Cloud API's `components` for a template: a document or image header
+ * when there is one, body values in order, then one URL-button value.
  */
 export function templateComponents(
   body: string[] = [],
   buttonUrl?: string,
-  document?: TemplateDocument
+  document?: TemplateDocument,
+  image?: TemplateImage
 ) {
   const components: object[] = [];
+  // A template approved with an image header is refused (132012) unless every
+  // send names the picture: Meta does not reuse the sample it was approved with.
+  if (image) {
+    components.push({ type: "header", parameters: [{ type: "image", image: { id: image.id } }] });
+  }
   // The filename is what the reader sees on the attachment; without it
   // WhatsApp shows the media id.
   if (document) {
@@ -260,6 +269,8 @@ export async function sendWhatsAppTemplate(options: {
   buttonUrl?: string;
   /** The file for a template whose header is a document. */
   document?: TemplateDocument;
+  /** The picture for a template whose header is an image. */
+  image?: TemplateImage;
   /** Usage-ledger attribution. */
   usage: { endpoint: string; userId?: string };
   /** Meta's category of the template, for the price in the ledger. Utility when left out. */
@@ -278,7 +289,12 @@ export async function sendWhatsAppTemplate(options: {
     template: {
       name: options.template,
       language: { code: languageCode },
-      components: templateComponents(options.body, options.buttonUrl, options.document),
+      components: templateComponents(
+        options.body,
+        options.buttonUrl,
+        options.document,
+        options.image
+      ),
     },
   });
 

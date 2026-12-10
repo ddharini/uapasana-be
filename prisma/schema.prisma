@@ -34,14 +34,17 @@ model User {
   /// Stamped once and never moved: the endpoint is idempotent.
   onboardedAt DateTime?
 
-  /// "user", "staff", "sanchalak" or "admin". Staff, sanchalaks and admins
-  /// use the registration desk (`requireStaff`) — a sanchalak only for their
-  /// own `mandal`; only "admin" reaches the admin panel (`requireAdmin`). A new signup is "user" and sees nothing until someone
-  /// grants a role. `input: false` in Better Auth's `additionalFields`
-  /// (src/lib/auth.ts) means no signup/update body can set this. It changes in
-  /// exactly two places: `pnpm grant-role <email> <role>` (how the first admin
-  /// is made), and accepting an `AdminInvite` an existing admin sent. There is
-  /// no self-serve path to admin by design.
+  /// "user", "sanchalak", "admin" or "super_admin" ("staff" was removed on
+  /// 2026-12-10). Every team role passes `requireTeam`; what each may then do
+  /// is its permissions (src/lib/permissions.ts, `RolePermissions`,
+  /// `UserPermissions`) — a sanchalak only ever for their own `mandal`. A new
+  /// signup is "user" and sees nothing until someone grants a role.
+  /// `input: false` in Better Auth's `additionalFields` (src/lib/auth.ts) means
+  /// no signup/update body can set this. It changes in exactly three places:
+  /// `pnpm grant-role <email> <role>` (the only way to make or unmake the
+  /// Super Admin), accepting an `AdminInvite`, and the Team screen
+  /// (`PATCH`/`DELETE /admin/team/:id`, accessController.ts). There is no
+  /// self-serve path to a role by design.
   role String @default("user")
 
   /// The mandal a "sanchalak" coordinates: they see, register and edit only
@@ -586,6 +589,73 @@ type RoomOccupancy {
   people Int
 }
 
+/// A mandal coordinator signed in on their link (`/coordinator/<key>`, src/lib/coordinators.ts)
+/// with a WhatsApp code. The link itself is not stored anywhere: it is derived from the
+/// coordinator's number, so the team can copy it again at any time and nothing secret sits in
+/// the database (invariant 13). The code is what keeps a forwarded link useless.
+///
+/// A coordinator is whoever a `MandalStay` names: every request re-reads the stays, so taking
+/// someone off as coordinator ends their access at once, session or not.
+model CoordinatorSession {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  /// E.164 — the `MandalStay.coordinatorMobile` the code went to.
+  mobile      String
+  /// SHA-256 of the bearer token the coordinator's browser holds.
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  /// Bumped at most every few minutes, so the team sees whether the link is in use.
+  lastSeenAt  DateTime @default(now())
+
+  @@index([mobile])
+  @@map("coordinator_session")
+}
+
+/// One devotee's identity document, collected by their mandal's coordinator for the hotel's
+/// guest register (src/lib/stay-ids.ts). The photos are in a private bucket, never in the
+/// database or its backups; only their object keys are here.
+///
+/// Seen by the coordinators of the person's mandal and by admins — staff see only whether it
+/// is there. Every look at a photo is logged in `StayIdView`. Everything here, and every
+/// photo, is deleted after the event (`ID_DELETE_AFTER`).
+model StayIdDocument {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  registrationId String   @db.ObjectId
+  /// `RegistrationMember.id` — stable across edits (invariant 5).
+  memberId       String
+  /// Copied from the registration when saved, so progress per mandal is one query.
+  mandal         String
+  /// One of ID_DOC_TYPES: "aadhaar" | "pan" | "driving_licence" | "voter_id" | "passport" | "other".
+  docType        String
+  /// Object keys in the ID bucket: the front, then the back when one was given.
+  photoKeys      String[]
+  uploadedByName String
+  /// "coordinator" (with `uploadedByMobile`) or "admin".
+  uploadedByKind String
+  uploadedByMobile String?
+  uploadedAt     DateTime @default(now())
+
+  @@unique([registrationId, memberId])
+  @@index([mandal])
+  @@map("stay_id_document")
+}
+
+/// Who opened an ID photo, and when. Written on every view; never shown to coordinators.
+model StayIdView {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  registrationId String   @db.ObjectId
+  memberId       String
+  /// "coordinator" | "admin"
+  viewerKind     String
+  viewerName     String
+  /// The coordinator's number, or the admin's user id.
+  viewerRef      String
+  at             DateTime @default(now())
+
+  @@index([registrationId, memberId])
+  @@map("stay_id_view")
+}
+
 /// PAUSED 2026-10-11 — per-person allotment is switched off (rooms now go to
 /// mandals, see `MandalStay`). Kept so the feature and its data can come back.
 ///
@@ -928,6 +998,10 @@ model WhatsAppBroadcast {
   variables Json
   /// The filters that chose the recipients, as words ("Mandal: Surat · …").
   summary   String
+  /// Meta's media id of the picture, for a template with an image header.
+  /// Uploaded once per send; Meta keeps it 30 days, so a send paused longer
+  /// than that fails on resume and has to be sent again.
+  headerImageId String?
 
   /// "sending" | "paused" | "done" | "cancelled". Paused when sending keeps
   /// failing or the token stops working; an admin resumes it.
@@ -978,4 +1052,107 @@ model WhatsAppBroadcastRecipient {
 
   @@index([broadcastId, status, order])
   @@map("whatsapp_broadcast_recipient")
+}
+
+/// What one role may do: the permission keys from `lib/permissions.ts` the
+/// Super Admin ticked for it on the Roles & permissions screen. One document
+/// per role ("admin" | "sanchalak"). A role with no document uses the code's
+/// defaults (`DEFAULT_ROLE_PERMISSIONS`), which reproduce the access every
+/// role had before permissions existed — so nothing has to be seeded.
+///
+/// The Super Admin has no document: it holds every permission, always, so no
+/// save on this screen can lock the one account that can undo it.
+model RolePermissions {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  role        String   @unique
+  permissions String[]
+
+  updatedById   String   @db.ObjectId
+  updatedByName String
+  updatedAt     DateTime @updatedAt
+
+  @@map("role_permissions")
+}
+
+/// One person's exceptions to their role: permissions added (`grants`) or
+/// taken away (`revokes`). Its own collection rather than fields on `User`,
+/// because Better Auth reads `User` on every request and a field older
+/// documents lack is a trap (code context §2). Cleared whenever the person's
+/// role changes or their access is removed: an exception made for an admin
+/// should not follow them into being a sanchalak.
+model UserPermissions {
+  id      String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId  String   @unique @db.ObjectId
+  grants  String[]
+  revokes String[]
+
+  updatedById   String   @db.ObjectId
+  updatedByName String
+  updatedAt     DateTime @updatedAt
+
+  @@map("user_permissions")
+}
+
+/// Who changed whose access, and how. Written by every team change, invite,
+/// role-grid save and per-person override — never edited, never deleted.
+model AccessChange {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  /// "role" | "mandal" | "removed" | "role_permissions" | "user_permissions"
+  /// | "invite" | "invite_revoked"
+  kind String
+
+  byId   String @db.ObjectId
+  byName String
+
+  /// The person affected, for every kind but "role_permissions".
+  targetUserId String? @db.ObjectId
+  targetName   String?
+  /// The role a "role_permissions" change was to, or the invite's role.
+  role         String?
+
+  /// What it was and what it became — role/mandal, or permission lists.
+  before Json?
+  after  Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([targetUserId])
+  @@map("access_change")
+}
+
+/// Dashabdi Mahotsav outfits (2026-12-10): Ahmedabad mandal members say yes or
+/// no to having the matching outfits made — a jhabbho and lengho for 29 Jan,
+/// a koti over their own white shirt and black trousers for 31 Jan —
+/// at ₹3,150 a person. Public form /vastra/register; desk /vastra.
+///
+/// One row per person: a mobile number plus the name typed against it, so a
+/// family sharing one phone answers once each, and someone who changes their
+/// mind sends the form again and their answer is replaced, not duplicated.
+model VastraOrder {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  /// As typed, in English letters, spaces collapsed.
+  name    String
+  /// `name` lower-cased: the half of the key that tells one family member
+  /// from another on a shared number, whatever the capitals.
+  nameKey String
+  /// E.164. Not verified: how the team reaches them, nothing more.
+  mobile  String
+
+  /// The answer: true = tailor the outfits for them (₹3,150), false = no.
+  wants   Boolean
+
+  /// "self" from the public link, "staff" from the desk.
+  source  String
+  /// How many times the same person sent the form. 1 on the first.
+  answers Int    @default(1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([mobile, nameKey])
+  @@index([createdAt])
+  @@map("vastra_order")
 }

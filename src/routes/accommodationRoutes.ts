@@ -1,7 +1,8 @@
 import express from "express";
 
 import { accommodationController } from "../controllers/accommodationController";
-import { protect, requireAdmin, requireReviewer, requireStaff } from "../middlewares/authMiddleware";
+import { adminIdsController } from "../controllers/coordinatorController";
+import { protect, requirePermission, requireTeam } from "../middlewares/authMiddleware";
 
 export const accommodationRouter = express.Router();
 
@@ -29,7 +30,7 @@ const {
  */
 
 // The desk only, and a sanchalak only for their mandal.
-accommodationRouter.use(protect, requireStaff);
+accommodationRouter.use(protect, requireTeam);
 
 /**
  * @openapi
@@ -44,7 +45,7 @@ accommodationRouter.use(protect, requireStaff);
  *       200:
  *         description: "`{ places, mandalStays }`"
  */
-accommodationRouter.get("/", overview);
+accommodationRouter.get("/", requirePermission("accommodation.view"), overview);
 
 /**
  * @openapi
@@ -61,7 +62,7 @@ accommodationRouter.get("/", overview);
  *       409:
  *         description: ROOM_TAKEN, MANDAL_TAKEN or ROOM_GONE
  */
-accommodationRouter.post("/mandal-stays", requireReviewer, createMandalStay);
+accommodationRouter.post("/mandal-stays", requirePermission("accommodation.rooms"), createMandalStay);
 
 /**
  * @openapi
@@ -82,8 +83,8 @@ accommodationRouter.post("/mandal-stays", requireReviewer, createMandalStay);
  *       200:
  *         description: Taken back
  */
-accommodationRouter.patch("/mandal-stays/:id", requireReviewer, updateMandalStay);
-accommodationRouter.delete("/mandal-stays/:id", requireReviewer, deleteMandalStay);
+accommodationRouter.patch("/mandal-stays/:id", requirePermission("accommodation.rooms"), updateMandalStay);
+accommodationRouter.delete("/mandal-stays/:id", requirePermission("accommodation.rooms"), deleteMandalStay);
 
 /**
  * @openapi
@@ -98,7 +99,41 @@ accommodationRouter.delete("/mandal-stays/:id", requireReviewer, deleteMandalSta
  *       200:
  *         description: The mandal's rooms
  */
-accommodationRouter.put("/mandal-stays/:id/occupancy", updateOccupancy);
+accommodationRouter.put("/mandal-stays/:id/occupancy", requirePermission("accommodation.occupancy"), updateOccupancy);
+
+/**
+ * @openapi
+ * /accommodation/ids/registrations/{id}:
+ *   get:
+ *     summary: The ID documents held for one registration's people (admin)
+ *     description: >
+ *       Collected by mandal coordinators on their links. Type, number of photos,
+ *       who uploaded and when — not the photos themselves.
+ *     tags: [Accommodation]
+ *     responses:
+ *       200:
+ *         description: "`[{ memberId, docType, photos, uploadedAt, uploadedByName }]`"
+ */
+accommodationRouter.get("/ids/registrations/:id", requirePermission("ids.view"), adminIdsController.registrationIds);
+
+/**
+ * @openapi
+ * /accommodation/ids/{registrationId}/{memberId}/photos/{index}:
+ *   get:
+ *     summary: One ID photo (admin)
+ *     description: The image itself, never cached. Every view is logged. Staff cannot open these.
+ *     tags: [Accommodation]
+ *     responses:
+ *       200:
+ *         description: The image
+ *       404:
+ *         description: PERSON_NOT_FOUND or PHOTO_NOT_FOUND
+ */
+accommodationRouter.get(
+  "/ids/:registrationId/:memberId/photos/:index",
+  requirePermission("ids.view"),
+  adminIdsController.adminPhoto
+);
 
 // ---------------------------------------------------------------------------
 // PAUSED 2026-10-11 — per-person allotment and room-detail notices. Rooms now
@@ -128,7 +163,7 @@ accommodationRouter.put("/mandal-stays/:id/occupancy", updateOccupancy);
  *       409:
  *         description: NOT_CONFIRMED, NO_STAY_REQUESTED, NO_NIGHTS or ROOM_PROBLEM
  */
-// accommodationRouter.post("/allotments", requireReviewer, allot);
+// accommodationRouter.post("/allotments", requirePermission("accommodation.rooms"), allot);
 
 /**
  * (paused; not in the API docs)
@@ -141,7 +176,7 @@ accommodationRouter.put("/mandal-stays/:id/occupancy", updateOccupancy);
  *       200:
  *         description: The registration's remaining allotments
  */
-// accommodationRouter.post("/allotments/release", requireReviewer, release);
+// accommodationRouter.post("/allotments/release", requirePermission("accommodation.rooms"), release);
 
 /**
  * (paused; not in the API docs)
@@ -160,7 +195,7 @@ accommodationRouter.put("/mandal-stays/:id/occupancy", updateOccupancy);
  *       502:
  *         description: SEND_FAILED
  */
-// accommodationRouter.post("/registrations/:id/notice", requireReviewer, sendNotice);
+// accommodationRouter.post("/registrations/:id/notice", requirePermission("accommodation.rooms"), sendNotice);
 
 /**
  * (paused; not in the API docs)
@@ -174,7 +209,7 @@ accommodationRouter.put("/mandal-stays/:id/occupancy", updateOccupancy);
  *       503:
  *         description: WHATSAPP_NOT_CONFIGURED
  */
-// accommodationRouter.post("/notices/send-all", requireReviewer, sendAllNotices);
+// accommodationRouter.post("/notices/send-all", requirePermission("accommodation.rooms"), sendAllNotices);
 
 /**
  * @openapi
@@ -188,7 +223,7 @@ accommodationRouter.put("/mandal-stays/:id/occupancy", updateOccupancy);
  *       409:
  *         description: NAME_TAKEN
  */
-accommodationRouter.post("/places", requireAdmin, createPlace);
+accommodationRouter.post("/places", requirePermission("accommodation.places"), createPlace);
 
 /**
  * @openapi
@@ -211,5 +246,5 @@ accommodationRouter.post("/places", requireAdmin, createPlace);
  *       409:
  *         description: PLACE_IN_USE
  */
-accommodationRouter.patch("/places/:id", requireAdmin, updatePlace);
-accommodationRouter.delete("/places/:id", requireAdmin, deletePlace);
+accommodationRouter.patch("/places/:id", requirePermission("accommodation.places"), updatePlace);
+accommodationRouter.delete("/places/:id", requirePermission("accommodation.places"), deletePlace);

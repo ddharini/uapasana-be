@@ -148,9 +148,9 @@ describe("sendableTemplates", () => {
       template({ name: "pending", status: "PENDING" }),
       template({ name: "named", parameter_format: "NAMED" }),
       template({
-        name: "image",
+        name: "video",
         components: [
-          { type: "HEADER", format: "IMAGE" },
+          { type: "HEADER", format: "VIDEO" },
           { type: "BODY", text: "Hi" },
         ],
       }),
@@ -181,6 +181,21 @@ describe("sendableTemplates", () => {
     ]);
     expect(list.map(t => t.name)).toEqual(["ok_button"]);
     expect(list[0].languages[0]).toMatchObject({ variables: 0, buttons: ["Map"] });
+  });
+
+  it("offers an image-header template, marked so the screen asks for the picture", () => {
+    const [image] = sendableTemplates([
+      template({
+        name: "dashabdi_vastra",
+        components: [
+          { type: "HEADER", format: "IMAGE" },
+          { type: "BODY", text: "Hi" },
+        ],
+      }),
+    ]);
+    expect(image.languages[0]).toMatchObject({ headerImage: true, header: undefined });
+    const [text] = sendableTemplates([template({ name: "plain" })]);
+    expect(text.languages[0].headerImage).toBeUndefined();
   });
 });
 

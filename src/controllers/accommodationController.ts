@@ -30,7 +30,9 @@ import {
 } from "../lib/mandal-stays";
 import { wantsBed } from "../lib/registrations";
 import { WHATSAPP_TEMPLATES, isWhatsAppConfigured, sendWhatsAppTemplate } from "../lib/whatsapp";
-import { registrationScope } from "../middlewares/authMiddleware";
+import { can, registrationScope } from "../middlewares/authMiddleware";
+import { coordinatorKey, coordinatorsLastSeen } from "../lib/coordinators";
+import { idProgress } from "../lib/stay-ids";
 import { prisma } from "../utils/db";
 
 /**
@@ -114,13 +116,34 @@ function noticeState(registration: Registration, current: StayNotice | null) {
  */
 const overview = async (req: Request, res: Response): Promise<void> => {
   const scope = registrationScope(req.user);
-  const [places, mandalStays] = await Promise.all([
+  const sanchalakMandal = "mandal" in scope ? [scope.mandal as string] : undefined;
+  const [places, mandalStays, ids] = await Promise.all([
     prisma.accommodationPlace.findMany(byOrder),
     prisma.mandalStay.findMany({ where: scope, orderBy: { mandal: "asc" } }),
+    idProgress(sanchalakMandal),
   ]);
+
+  // Each coordinator's link, for those who hand links out (`accommodation.rooms`). Derived from the
+  // number (src/lib/coordinators.ts), so it is the same link every time it is copied.
+  const reviewer = can(req, "accommodation.rooms");
+  const mobiles = [...new Set(mandalStays.map(s => s.coordinatorMobile))];
+  const seen = reviewer ? await coordinatorsLastSeen(mobiles) : new Map<string, Date>();
+  const coordinators = reviewer
+    ? mobiles.map(mobile => ({
+        mobile,
+        linkKey: coordinatorKey(mobile),
+        lastSeenAt: seen.get(mobile)?.toISOString(),
+      }))
+    : [];
+
   res.status(200).json({
     success: true,
-    data: { places: places.map(toPlaceDto), mandalStays: mandalStays.map(toMandalStayDto) },
+    data: {
+      places: places.map(toPlaceDto),
+      mandalStays: mandalStays.map(toMandalStayDto),
+      coordinators,
+      idProgress: ids,
+    },
   });
 };
 

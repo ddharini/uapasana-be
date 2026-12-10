@@ -351,3 +351,12 @@ describe("the Youth Convention report", () => {
     vi.clearAllMocks();
   });
 });
+
+describe("templateComponents with an image", () => {
+  it("puts the picture in the header, ahead of the body", () => {
+    expect(templateComponents(["a"], undefined, undefined, { id: "987" })).toEqual([
+      { type: "header", parameters: [{ type: "image", image: { id: "987" } }] },
+      { type: "body", parameters: [{ type: "text", text: "a" }] },
+    ]);
+  });
+});

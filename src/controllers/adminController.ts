@@ -1,8 +1,8 @@
 import { Request, Response } from "express";
 
 /**
- * Everything here runs behind `protect` + `requireAdmin` (see adminRoutes.ts),
- * so `req.user` is always an authenticated admin.
+ * Everything here runs behind `protect` + `requireTeam` (see adminRoutes.ts),
+ * so `req.user` is always a signed-in team member.
  */
 
 const getMe = (req: Request, res: Response): void => {

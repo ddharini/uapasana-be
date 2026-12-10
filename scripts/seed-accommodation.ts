@@ -41,11 +41,12 @@ const PLACES: Seed[] = [
   { name: "Sahkar Bhavan", kind: "guest_house", address: "Ankur Char Rasta, Naranpura", area: "Naranpura", mapUrl: "https://maps.app.goo.gl/Qcp1Ub8npT6TAmFs9", rooms: 12, beds: 60 },
   { name: "Swaminarayan Gurukul - Memnagar", formerNames: ["Gurukul – Memnagar"], kind: "guest_house", address: "Memnagar", area: "Memnagar", mapUrl: "https://maps.app.goo.gl/jx7Ke1Mgae3M6Jsu6", rooms: 40, beds: 100 },
   { name: "Hotel Page One (NRI)", kind: "hotel", address: "Sandesh Press Road, Lad Society", area: "Lad Society", mapUrl: "https://maps.app.goo.gl/XCHke1jhesDxLcKU9", rooms: 15, beds: 30 },
-  { name: "Hotel Treat-O-Tel (NRI)", kind: "hotel", address: "Sterling Hospital Lane, Memnagar", area: "Memnagar", mapUrl: "https://maps.app.goo.gl/VreoQrubWdCA6y426", rooms: 40, beds: 80 },
+  { name: "Hotel Treat-O-Tel (NRI)", kind: "hotel", address: "Sterling Hospital Lane, Memnagar", area: "Memnagar", mapUrl: "https://maps.app.goo.gl/VreoQrubWdCA6y426", rooms: 30, beds: 75 },
   { name: "Hotel S N Blu", kind: "hotel", address: "Near SAL Hospital, Thaltej", area: "Thaltej", mapUrl: "https://maps.app.goo.gl/pA8yqiMdYuK6LUMJ7", rooms: 20, beds: 50 },
   { name: "Hotel Pragati Grand", kind: "hotel", address: "Near Zydus Hospital, Thaltej", area: "S G Highway", mapUrl: "https://maps.app.goo.gl/jhihZWwom7oLirLX7", rooms: 40, beds: 100, remark: "Booked for 30/01 – 31/01 only." },
-  { name: "Hotel Maruti", kind: "hotel", address: "Madalpur, Paldi", area: "Paldi", mapUrl: "https://maps.app.goo.gl/5f7HABNqtYYEX9PSA", rooms: 25, beds: 75 },
-  { name: "Hotel Shital Inn", kind: "hotel", address: "Vastrapur Fountain, Vastrapur", area: "Vastrapur", mapUrl: "https://maps.app.goo.gl/6FPPBoART3Emrpva7", rooms: 25, beds: 60 },
+  { name: "Hotel Maruti", kind: "hotel", address: "Madalpur, Paldi", area: "Paldi", mapUrl: "https://maps.app.goo.gl/5f7HABNqtYYEX9PSA", rooms: 25, beds: 75, remark: "Available 30/01 – 01/02 only (nights of 30 and 31 Jan; not the night of 29 Jan)." },
+  { name: "Hotel Vise President", kind: "hotel", address: "Madalpur, Paldi", area: "Paldi", mapUrl: "https://maps.app.goo.gl/22EtoMJf6MEL1Hxx5", rooms: 25, beds: 75, remark: "Booked for 28/01 – 31/01 only." },
+  { name: "Hotel Shital Inn", kind: "hotel", address: "Vastrapur Fountain, Vastrapur", area: "Vastrapur", mapUrl: "https://maps.app.goo.gl/6FPPBoART3Emrpva7", rooms: 25, beds: 50 },
   { name: "Hotel Pragati PG", kind: "hotel", address: "Hindu Colony", area: "Navrangpura", mapUrl: "https://maps.app.goo.gl/e7s2gBjiTTqed4ZQ8", rooms: 15, beds: 45 },
 ];
 

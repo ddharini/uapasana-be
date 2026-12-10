@@ -1,7 +1,7 @@
 import express from "express";
 
 import { scheduleController } from "../controllers/scheduleController";
-import { protect, requireAdmin } from "../middlewares/authMiddleware";
+import { protect, requirePermission, requireTeam } from "../middlewares/authMiddleware";
 
 export const scheduleRouter = express.Router();
 
@@ -43,7 +43,7 @@ const {
 scheduleRouter.get("/published", published);
 
 // Everything below is the draft: admins only.
-scheduleRouter.use(protect, requireAdmin);
+scheduleRouter.use(protect, requireTeam, requirePermission("schedule.edit"));
 
 /**
  * @openapi

@@ -20,7 +20,7 @@ import {
   toRegistrationSummary,
   type NewRegistrationInput,
 } from "../lib/registrations";
-import { DESK_ROLES, IN_PERSON_ROLES, registrationScope } from "../middlewares/authMiddleware";
+import { can, registrationScope } from "../middlewares/authMiddleware";
 import { prisma } from "../utils/db";
 
 /**
@@ -28,9 +28,9 @@ import { prisma } from "../utils/db";
  *
  * Public (no account): `create` — the devotee form — and the devotee's own
  * `mine` / `updateSelf`, both proven by an OTP on the primary contact's number.
- * Everything else runs behind `protect` + `requireStaff`, scoped to one mandal
- * for a sanchalak (`registrationScope`); status changes also need
- * `requireReviewer`.
+ * Everything else runs behind `protect` + `requireTeam` and its own permission
+ * (`registrations.view` / `.edit` / `.status`), scoped to one mandal for a
+ * sanchalak (`registrationScope`) whatever permissions they hold.
  */
 
 /** Answers 400 with every field problem, in the shape the frontend can show. */
@@ -83,7 +83,7 @@ async function contactTaken(req: Request, res: Response, mobile: string | null |
 
 function alreadyRegistered(req: Request, res: Response, existing: Registration) {
   const scope = registrationScope(req.user);
-  const atDesk = DESK_ROLES.has(req.user?.role);
+  const atDesk = can(req, "registrations.view");
   res.status(409).json({
     success: false,
     code: "ALREADY_REGISTERED",
@@ -160,11 +160,11 @@ async function verifyPrimaryMobile(
   if (keptMobile && mobile === keptMobile) return "unchanged";
 
   if (input.verifiedInPerson) {
-    if (!IN_PERSON_ROLES.has(req.user?.role)) {
+    if (!can(req, "registrations.vouch")) {
       res.status(403).json({
         success: false,
         code: "IN_PERSON_NOT_ALLOWED",
-        message: "Only a sanchalak or an admin can verify a number in person.",
+        message: "You do not have permission to verify a number in person.",
       });
       return null;
     }
@@ -196,9 +196,10 @@ const create = async (req: Request, res: Response): Promise<void> => {
   const verification = await verifyPrimaryMobile(req, res, parsed.data);
   if (!verification || verification === "unchanged") return;
 
-  // A team member at the desk, or a devotee on the public form. Only a desk
-  // role counts: a plain signed-in account is still "self".
-  const atDesk = DESK_ROLES.has(req.user?.role);
+  // A team member at the desk, or a devotee on the public form. Only someone
+  // who may register at the desk counts: a plain signed-in account is still
+  // "self", and goes through the OTP like any devotee.
+  const atDesk = can(req, "registrations.create");
   const [sequence] = await takeNumbers("registration", 1);
 
   let registration: Registration;
@@ -297,7 +298,9 @@ const setStatus = async (req: Request, res: Response): Promise<void> => {
   const parsed = statusSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues);
 
-  const exists = isObjectId(id) && (await prisma.registration.count({ where: { id } })) > 0;
+  // Scoped, so a sanchalak given this permission still changes only their own mandal.
+  const exists =
+    isObjectId(id) && (await prisma.registration.count({ where: { id, ...registrationScope(req.user) } })) > 0;
   if (!exists) return void notFound(res);
 
   const registration = await prisma.registration.update({

@@ -19,6 +19,7 @@ import {
   WhatsAppSendError,
   WhatsAppUnavailableError,
   listMessageTemplates,
+  uploadWhatsAppMedia,
 } from "../lib/whatsapp";
 import { prisma } from "../utils/db";
 
@@ -84,6 +85,10 @@ const templates = async (_req: Request, res: Response): Promise<void> => {
   });
 };
 
+/** Meta's limit for an image header: 5 MB. */
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGE_BASE64 = Math.ceil(MAX_IMAGE_BYTES / 3) * 4;
+
 const createSchema = z.object({
   template: z.string().min(1).max(512),
   language: z.string().min(2).max(15),
@@ -96,6 +101,17 @@ const createSchema = z.object({
   summary: z.string().trim().max(1000).default(""),
   /** Only count: nothing is saved or sent. */
   dryRun: z.boolean().optional(),
+  /** The picture, for a template whose header is an image. Ignored otherwise. */
+  image: z
+    .object({
+      /** Base64, without the `data:` prefix. */
+      data: z.string().min(1).max(MAX_IMAGE_BASE64),
+      mimeType: z.enum(["image/jpeg", "image/png"], {
+        error: "The picture must be a JPEG or PNG",
+      }),
+      filename: z.string().trim().min(1).max(200),
+    })
+    .optional(),
 });
 
 const create = async (req: Request, res: Response): Promise<void> => {
@@ -132,6 +148,16 @@ const create = async (req: Request, res: Response): Promise<void> => {
       "VALIDATION_ERROR",
       `This template has ${language.variables} blank(s) to fill.`
     );
+  }
+
+  // Asked before counting, so the review step already says a picture is missing.
+  const image = language.headerImage ? input.image : undefined;
+  if (language.headerImage && !image) {
+    return fail(res, 400, "IMAGE_REQUIRED", "This template starts with a picture. Choose one to send.");
+  }
+  const imageBytes = image ? Buffer.from(image.data, "base64") : undefined;
+  if (imageBytes && (imageBytes.length === 0 || imageBytes.length > MAX_IMAGE_BYTES)) {
+    return fail(res, 400, "IMAGE_TOO_BIG", "The picture must be under 5 MB.");
   }
 
   const registrations = await prisma.registration.findMany({
@@ -183,8 +209,29 @@ const create = async (req: Request, res: Response): Promise<void> => {
     return;
   }
 
+  // Uploaded once, before anything is saved: a picture Meta refuses stops the
+  // send here rather than failing every recipient one by one.
+  let headerImageId: string | undefined;
+  if (image && imageBytes) {
+    try {
+      headerImageId = await uploadWhatsAppMedia({
+        bytes: imageBytes,
+        filename: image.filename,
+        mimeType: image.mimeType,
+      });
+    } catch (error) {
+      return fail(
+        res,
+        502,
+        "IMAGE_UPLOAD_FAILED",
+        `WhatsApp did not take the picture: ${(error as Error).message}`
+      );
+    }
+  }
+
   const broadcast = await prisma.whatsAppBroadcast.create({
     data: {
+      headerImageId,
       template: template.name,
       language: language.code,
       category: template.category,

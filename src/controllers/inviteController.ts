@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 
 import { hashInviteToken, inviteState } from "../lib/invites";
+import { forgetUser } from "../lib/permissions";
 import { prisma } from "../utils/db";
 
 /**
@@ -73,7 +74,12 @@ const acceptInvite = async (req: Request, res: Response): Promise<void> => {
     return;
   }
 
-  // Never a step down: an admin opening a sanchalak invite keeps admin.
+  // Never a step down: the Super Admin keeps that, whatever the invite says,
+  // and an admin opening a sanchalak invite keeps admin.
+  if (req.user.role === "super_admin") {
+    res.status(409).json({ success: false, code: "ALREADY_ADMIN", message: "You are the Super Admin, which includes everything this invite would give." });
+    return;
+  }
   if (req.user.role === "admin" && invite.role !== "admin") {
     res.status(409).json({ success: false, code: "ALREADY_ADMIN", message: "You are already an admin, which includes everything a sanchalak can do." });
     return;
@@ -88,10 +94,28 @@ const acceptInvite = async (req: Request, res: Response): Promise<void> => {
     return;
   }
 
-  await prisma.user.update({
-    where: { id: req.user.id },
-    data: { role: invite.role, mandal: invite.role === "sanchalak" ? invite.mandal : null },
-  });
+  const mandal = invite.role === "sanchalak" ? invite.mandal : null;
+  await prisma.user.update({ where: { id: req.user.id }, data: { role: invite.role, mandal } });
+  if (req.user.role !== invite.role) {
+    // A new role starts from that role's permissions, with no exceptions carried over.
+    await prisma.userPermissions.deleteMany({ where: { userId: req.user.id } });
+    forgetUser(req.user.id);
+  }
+  // Logged as the inviter's change: they chose the role; accepting only takes it.
+  await prisma.accessChange
+    .create({
+      data: {
+        kind: "role",
+        byId: invite.invitedById,
+        byName: invite.invitedByName,
+        targetUserId: req.user.id,
+        targetName: req.user.name,
+        role: invite.role,
+        before: { role: req.user.role ?? "user", mandal: req.user.mandal ?? null },
+        after: { role: invite.role, mandal, viaInvite: invite.id },
+      },
+    })
+    .catch(error => console.error("[Access] Could not log the accepted invite:", error));
 
   res.status(200).json({ success: true, data: { role: invite.role, mandal: invite.mandal } });
 };

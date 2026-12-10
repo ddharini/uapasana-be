@@ -15,6 +15,7 @@ import { swaggerSpec } from "./utils/swagger";
 import { resumeBroadcasts } from "./lib/broadcasts";
 import { startBackupSchedule } from "./lib/backup";
 import { startDailyReportSchedule } from "./lib/daily-report";
+import { startIdPurgeSchedule } from "./lib/stay-ids";
 
 const app = express();
 
@@ -58,6 +59,11 @@ app.use("/api/webhooks/whatsapp", express.raw({ type: "*/*", limit: "1mb" }));
 // every turn: far past the default 100 kB. Parsed here first, so the general
 // parser below leaves it alone.
 app.use("/api/admin/assistant", express.json({ limit: "2mb" }));
+// ID photos arrive as base64 inside JSON: two photos of up to 2.5 MB, plus base64's third.
+app.use("/api/coordinator", express.json({ limit: "8mb" }));
+// A send whose template has an image header carries the picture (≤ 5 MB,
+// base64) in its JSON.
+app.use("/api/admin/broadcasts", express.json({ limit: "8mb" }));
 app.use(express.json());
 
 app.use("/api", router);
@@ -86,6 +92,7 @@ async function startServer() {
       );
       // A database copy to R2 every 12 hours, newest two kept (production only).
       startBackupSchedule();
+      startIdPurgeSchedule();
       // The registration report on WhatsApp at 4 pm IST to DAILY_REPORT_TO (production only).
       startDailyReportSchedule();
     });

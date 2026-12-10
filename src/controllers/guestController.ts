@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 
 import { MAX_ENTRIES_PER_HOST, guestVisitSchema } from "../lib/guests";
-import { DESK_ROLES } from "../middlewares/authMiddleware";
+import { can } from "../middlewares/authMiddleware";
 import { prisma } from "../utils/db";
 
 /**
@@ -57,7 +57,7 @@ const create = async (req: Request, res: Response): Promise<void> => {
   const parsed = guestVisitSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues);
 
-  const atDesk = DESK_ROLES.has(req.user?.role);
+  const atDesk = can(req, "guests.view");
   if (atDesk && !withinMandal(req, res, parsed.data.hostMandal)) return;
 
   if (!atDesk) {
