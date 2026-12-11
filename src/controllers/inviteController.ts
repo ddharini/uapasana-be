@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 
 import { hashInviteToken, inviteState } from "../lib/invites";
-import { forgetUser } from "../lib/permissions";
+import { forgetUser, isEditableRole, loadRolePermissions, minimalExceptions, readExceptions } from "../lib/permissions";
 import { prisma } from "../utils/db";
 
 /**
@@ -96,8 +96,23 @@ const acceptInvite = async (req: Request, res: Response): Promise<void> => {
 
   const mandal = invite.role === "sanchalak" ? invite.mandal : null;
   await prisma.user.update({ where: { id: req.user.id }, data: { role: invite.role, mandal } });
-  if (req.user.role !== invite.role) {
-    // A new role starts from that role's permissions, with no exceptions carried over.
+
+  // Exceptions the Super Admin set on the invite become theirs, replacing any
+  // they had — re-minimised against the role's grid as it is now, which may
+  // have moved since. Without any, a new role starts from that role's
+  // permissions alone: nothing carries over from what they were before.
+  const wanted = readExceptions(invite.exceptions);
+  const minimal = wanted && isEditableRole(invite.role) ? minimalExceptions(invite.role, await loadRolePermissions(invite.role), wanted) : null;
+  const exceptions = minimal && (minimal.grants.length || minimal.revokes.length) ? minimal : null;
+  if (exceptions) {
+    const who = { updatedById: invite.invitedById, updatedByName: invite.invitedByName };
+    await prisma.userPermissions.upsert({
+      where: { userId: req.user.id },
+      create: { userId: req.user.id, ...exceptions, ...who },
+      update: { ...exceptions, ...who },
+    });
+    forgetUser(req.user.id);
+  } else if (req.user.role !== invite.role) {
     await prisma.userPermissions.deleteMany({ where: { userId: req.user.id } });
     forgetUser(req.user.id);
   }
@@ -112,7 +127,7 @@ const acceptInvite = async (req: Request, res: Response): Promise<void> => {
         targetName: req.user.name,
         role: invite.role,
         before: { role: req.user.role ?? "user", mandal: req.user.mandal ?? null },
-        after: { role: invite.role, mandal, viaInvite: invite.id },
+        after: { role: invite.role, mandal, viaInvite: invite.id, ...exceptions },
       },
     })
     .catch(error => console.error("[Access] Could not log the accepted invite:", error));

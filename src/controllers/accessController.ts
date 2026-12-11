@@ -12,8 +12,8 @@ import {
   forgetRole,
   forgetUser,
   isEditableRole,
-  isPermission,
   loadRolePermissions,
+  minimalExceptions,
   normalise,
   permissionCatalogue,
   permissionsFor,
@@ -294,7 +294,7 @@ const getMemberPermissions = async (req: Request, res: Response): Promise<void> 
   });
 };
 
-const overridesSchema = z.object({
+export const overridesSchema = z.object({
   grants: z.array(z.string()).max(100),
   revokes: z.array(z.string()).max(100),
 });
@@ -315,13 +315,8 @@ const setMemberPermissions = async (req: Request, res: Response): Promise<void> 
     return;
   }
 
-  const fromRole = new Set(effectivePermissions(member.role, await loadRolePermissions(member.role), null));
   const before = await permissionsFor(member);
-  // Checked together with what the role already gives: a grant's prerequisite
-  // usually comes from the role, not from another grant.
-  const grants = normalise(member.role, [...fromRole, ...parsed.data.grants]).filter(k => !fromRole.has(k));
-  // `normalise` would drop a revoke whose prerequisite is not also revoked; revokes are plain keys.
-  const revokes = [...new Set(parsed.data.revokes)].filter(isPermission).filter(k => fromRole.has(k));
+  const { grants, revokes } = minimalExceptions(member.role, await loadRolePermissions(member.role), parsed.data);
 
   if (grants.length === 0 && revokes.length === 0) {
     await prisma.userPermissions.deleteMany({ where: { userId: member.id } });

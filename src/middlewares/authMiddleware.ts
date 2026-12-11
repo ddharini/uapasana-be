@@ -42,7 +42,7 @@ export const protect = async (req: Request, res: Response, next: NextFunction): 
 /**
  * Attaches `req.user` when a session exists, and carries on either way.
  *
- * For the public endpoints (registering, walk-in guests) that a devotee uses
+ * For the public endpoints (registering) that a devotee uses
  * signed out and the team uses signed in: what the caller may do decides the
  * entry's `source` and whether the public caps apply.
  */

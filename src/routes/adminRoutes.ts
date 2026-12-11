@@ -109,7 +109,7 @@ adminRouter.get("/users/:id", requirePermission("team.view"), getUser);
  *   name: Admin Team
  *   description: Who is on the team, and inviting more people
  */
-const { listTeam, createInvite, revokeInvite } = adminInvitesController;
+const { listTeam, createInvite, revokeInvite, getInvitePermissions, setInvitePermissions } = adminInvitesController;
 
 /**
  * @openapi
@@ -180,6 +180,37 @@ adminRouter.post("/invites", requirePermission("team.view"), createInvite);
  *         description: NOT_FOUND — no pending invite with that id
  */
 adminRouter.delete("/invites/:id", requirePermission("team.view"), revokeInvite);
+
+/**
+ * @openapi
+ * /admin/invites/{id}/permissions:
+ *   get:
+ *     summary: The permissions a pending invite will give — from its role, its exceptions, and the result (Super Admin)
+ *     tags: [Access]
+ *     responses:
+ *       200:
+ *         description: "`{ role, fromRole, grants, revokes, permissions }`"
+ *       403:
+ *         description: NOT_SUPER_ADMIN
+ *       404:
+ *         description: NOT_FOUND — no such invite, or it was accepted, revoked or has expired
+ *   put:
+ *     summary: Set a pending invite's exceptions, applied when it is accepted (Super Admin)
+ *     description: >
+ *       `{ grants, revokes }`, stored minimal like a member's; both empty
+ *       clears them. A fresh link to the same address for the same role keeps
+ *       them. Logged.
+ *     tags: [Access]
+ *     responses:
+ *       200:
+ *         description: "`{ grants, revokes, permissions }`"
+ *       403:
+ *         description: NOT_SUPER_ADMIN
+ *       404:
+ *         description: NOT_FOUND — the invite is no longer pending
+ */
+adminRouter.get("/invites/:id/permissions", requireSuperAdmin, getInvitePermissions);
+adminRouter.put("/invites/:id/permissions", requireSuperAdmin, setInvitePermissions);
 
 const {
   status: sampleDataStatus,

@@ -156,7 +156,7 @@ describe("setMemberPermissions", () => {
     await accessController.setMemberPermissions(
       req("super_admin", [], {
         params: { id: ids.other },
-        body: { grants: ["registrations.status", "ids.view"], revokes: ["guests.view", "logs.view"] },
+        body: { grants: ["registrations.status", "ids.view"], revokes: ["accommodation.view", "logs.view"] },
       }),
       r
     );
@@ -164,6 +164,6 @@ describe("setMemberPermissions", () => {
     const saved = db.userPermissions.upsert.mock.calls[0][0].create;
     expect(saved.grants).toEqual(["registrations.status"]);
     // A revoke of something the role does not give is meaningless and dropped.
-    expect(saved.revokes).toEqual(["guests.view"]);
+    expect(saved.revokes).toEqual(["accommodation.view"]);
   });
 });

@@ -18,7 +18,7 @@ import { prisma } from "../utils/db";
  * The model's turns are only ever written by the server, so a chat cannot be
  * edited from the browser (an edited turn would also void its thinking).
  *
- * Cards worth sharing (reports, meal counts, accommodation, guests) are also
+ * Cards worth sharing (reports, meal counts, accommodation) are also
  * kept as "Recently asked by the team" (`AssistantAsk`): their recipe, which
  * the other admins open with live data and no model call.
  */

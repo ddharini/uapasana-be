@@ -28,7 +28,6 @@ export const ASSISTANT_TOOLS = [
   "meal_counts",
   "find_registrations",
   "accommodation",
-  "walk_in_guests",
 ] as const;
 
 /**
@@ -58,7 +57,7 @@ const instructions = (
     ? "The team is testing with dummy (sample) registrations, and the tools count them by default: leave include_dummy out, and set it to false only when the admin asks for real registrations only. Mention once in a chat that the numbers include dummy data."
     : "Dummy (sample) registrations are left out unless asked for."
 }
-- Meals: everyone eats every meal between arriving and leaving; the meal in the arrival slot and the leaving slot counts only if they said they would take it. Walk-in day guests (counted on the Guests screen, not registered) add lunch and dinner plates.
+- Meals: everyone eats every meal between arriving and leaving; the meal in the arrival slot and the leaving slot counts only if they said they would take it.
 - Accommodation is given per mandal: a mandal gets rooms at a guest house or hotel, and its coordinator reports how many people are in each room.
 
 # How to work
@@ -70,7 +69,7 @@ const instructions = (
 - Before answering, check the tool result's "counting" lines against the question: they are what the card really applies. If no filter can express part of the question (an exact clock time, a city outside the mandal list), say plainly what the card counts instead, and never claim the missing part in the title or the reply. Picking matching rows out of a wider list yourself is not a filter: the card still shows the wider list.
 - A card's title is what the admin will see on the exported file: make it specific ("Train arrivals · 29 Jan"), and only name what the filters apply.
 - For a follow-up ("only Kalupur", "now the 30th"), run the tool again with the changed filters.
-- You can only read. You cannot confirm, check in, edit or cancel registrations, give rooms or send messages yourself. For a registration's status, the admin taps its row in your card (for a queue, list one row per registration); to edit a registration, Edit in that popup; rooms are on Accommodation, day guests on Guests.
+- You can only read. You cannot confirm, check in, edit or cancel registrations, give rooms or send messages yourself. For a registration's status, the admin taps its row in your card (for a queue, list one row per registration); to edit a registration, Edit in that popup; rooms are on Accommodation.
 - If a tool returns an error, fix the input and try again, or explain what is missing.
 
 # Gujlish and Hinglish

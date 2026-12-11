@@ -220,6 +220,12 @@ model AdminInvite {
   role   String  @default("admin")
   /// For a sanchalak invite, the mandal they will coordinate.
   mandal String?
+  /// Permission exceptions set before the invite is accepted, as
+  /// `{ grants, revokes }` — the same shape as `UserPermissions`, copied onto
+  /// the account when it accepts (re-minimised then: the role's grid may have
+  /// moved). Null when there are none. JSON rather than two lists so that
+  /// every invite made before 2026-12-11 reads as "none" without a backfill.
+  exceptions Json?
 
   /// "pending" | "accepted" | "revoked". Expiry is not a status: it is read
   /// off `expiresAt`, so nothing has to run at the moment a link lapses.
@@ -751,56 +757,7 @@ model SchedulePublication {
   @@map("schedule_publication")
 }
 
-/// A host's walk-in guests: friends or family a devotee invites to come for
-/// the day — to attend and to eat — without registering or staying. Filled in
-/// by the host on the public /guests/register link (shared only with selected
-/// people), or by the team at the desk.
-///
-/// Counted, not named one by one: the kitchen needs how many plates each day,
-/// not who. Each entry is one host's party; a host with two separate parties
-/// sends the form twice.
-model GuestVisit {
-  id String @id @default(auto()) @map("_id") @db.ObjectId
 
-  /// Whose guests they are: the devotee who invited them.
-  hostName   String
-  /// E.164. Not verified: it is how the team reaches the host, nothing more.
-  hostMobile String
-  /// The host's mandal (or "Not in a mandal"). A sanchalak sees their own.
-  hostMandal String
-
-  /// Optional: the guests' names, as the host wrote them.
-  guestNames String?
-  /// The days they come, in date order, one entry per day.
-  days       GuestDay[]
-  notes      String?
-
-  /// "self" from the public link, "staff" from the desk (`createdById`).
-  source      String
-  createdById String? @db.ObjectId
-
-  /// The last change by the team, and who made it.
-  editedAt     DateTime?
-  editedByName String?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([hostMandal])
-  @@index([hostMobile])
-  @@index([createdAt])
-  @@map("guest_visit")
-}
-
-/// One day a host's guests come.
-type GuestDay {
-  /// An event day, e.g. "2027-01-29".
-  date   String
-  /// How many people come that day.
-  guests Int
-  /// The meals they take that day: "lunch", "dinner". Empty: they only attend.
-  meals  String[]
-}
 
 /// One saved edit to a registration after it was submitted: who made it, and
 /// the registration's details just before and just after. Written by

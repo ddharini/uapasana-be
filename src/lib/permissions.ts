@@ -9,8 +9,8 @@ import { prisma } from "../utils/db";
  *   which the Super Admin edits on the Roles & permissions screen; one person
  *   may also have exceptions (grants and revokes) on top of their role.
  * - **Which rows may they see?** Not a permission. A sanchalak sees their own
- *   mandal's rows and nothing else, always — `registrationScope` /
- *   `guestScope` in authMiddleware.ts, tied to the role. A checkbox must never
+ *   mandal's rows and nothing else, always — `registrationScope`
+ *   in authMiddleware.ts, tied to the role. A checkbox must never
  *   be able to widen that, so a permission whose endpoint is not scoped by
  *   mandal is simply not offered to a sanchalak (`sanchalak: false`).
  *
@@ -78,8 +78,6 @@ export const PERMISSIONS = [
     requires: ["registrations.create"],
   },
 
-  { key: "guests.view", area: "Walk-in guests", label: "See and edit walk-in guests", sanchalak: true },
-  { key: "guests.delete", area: "Walk-in guests", label: "Delete walk-in guests", sanchalak: true, requires: ["guests.view"] },
 
   {
     key: "vastra.view",
@@ -189,8 +187,7 @@ export function allowedFor(role: string, key: Permission): boolean {
  * What each role could do before permissions existed, and what it gets until
  * the Super Admin changes it. Admin: everything on the grid (inviting admins
  * and editing permissions were never on it — they are the Super Admin's).
- * Sanchalak: the desk for their own mandal, minus status changes and deleting
- * guests, plus vouching for a number in person.
+ * Sanchalak: the desk for their own mandal, minus status changes, plus vouching for a number in person.
  */
 export const DEFAULT_ROLE_PERMISSIONS: Record<EditableRole, readonly Permission[]> = {
   admin: PERMISSION_KEYS,
@@ -199,7 +196,6 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<EditableRole, readonly Permission[
     "registrations.create",
     "registrations.edit",
     "registrations.vouch",
-    "guests.view",
     "accommodation.view",
     "accommodation.occupancy",
   ],
@@ -239,6 +235,36 @@ export function effectivePermissions(
   for (const key of overrides?.grants ?? []) base.add(key);
   for (const key of overrides?.revokes ?? []) base.delete(key);
   return normalise(role, base);
+}
+
+/**
+ * One person's exceptions, stored minimal: a grant the role already gives, or
+ * a revoke of something it does not, is dropped, so a later change to the
+ * role's grid still reaches them. Used for a team member and for a pending
+ * invite alike, and again when an invite is accepted — the grid may have
+ * moved since the invite was made.
+ */
+export function minimalExceptions(
+  role: EditableRole,
+  roleSet: readonly string[] | null,
+  wanted: { grants: readonly string[]; revokes: readonly string[] }
+): { grants: Permission[]; revokes: Permission[] } {
+  const fromRole = new Set<string>(effectivePermissions(role, roleSet, null));
+  // Checked together with what the role already gives: a grant's prerequisite
+  // usually comes from the role, not from another grant.
+  const grants = normalise(role, [...fromRole, ...wanted.grants]).filter(k => !fromRole.has(k));
+  // `normalise` would drop a revoke whose prerequisite is not also revoked; revokes are plain keys.
+  const revokes = [...new Set(wanted.revokes)].filter(isPermission).filter(k => fromRole.has(k));
+  return { grants, revokes };
+}
+
+/** An invite's stored exceptions (`AdminInvite.exceptions`, JSON), read defensively; null when there are none. */
+export function readExceptions(value: unknown): { grants: string[]; revokes: string[] } | null {
+  if (!value || typeof value !== "object") return null;
+  const { grants, revokes } = value as { grants?: unknown; revokes?: unknown };
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : []);
+  const out = { grants: list(grants), revokes: list(revokes) };
+  return out.grants.length || out.revokes.length ? out : null;
 }
 
 // ---------------------------------------------------------------------------

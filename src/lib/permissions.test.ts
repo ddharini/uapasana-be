@@ -25,8 +25,6 @@ const BEFORE: Record<Permission, ("admin" | "sanchalak")[]> = {
   "registrations.edit": ["admin", "sanchalak"],
   "registrations.status": ["admin"],
   "registrations.vouch": ["admin", "sanchalak"],
-  "guests.view": ["admin", "sanchalak"],
-  "guests.delete": ["admin"],
   // Added 2026-12-10 with the outfits form; there was no "before", so admins only.
   "vastra.view": ["admin"],
   "vastra.delete": ["admin"],
@@ -140,19 +138,19 @@ describe("prerequisites", () => {
     const got = effectivePermissions("sanchalak", null, { grants: [], revokes: ["registrations.view"] });
     expect(got).not.toContain("registrations.create");
     expect(got).not.toContain("registrations.vouch");
-    expect(got).toContain("guests.view");
+    expect(got).toContain("accommodation.view");
   });
 
   it("unknown keys are ignored", () => {
-    expect(normalise("admin", ["nope", "guests.view"])).toEqual(["guests.view"]);
+    expect(normalise("admin", ["nope", "accommodation.view"])).toEqual(["accommodation.view"]);
   });
 });
 
 describe("per-person exceptions", () => {
   it("add to and take from the role", () => {
-    const got = effectivePermissions("admin", ["registrations.view", "guests.view"], {
+    const got = effectivePermissions("admin", ["registrations.view", "accommodation.view"], {
       grants: ["reports.view"],
-      revokes: ["guests.view"],
+      revokes: ["accommodation.view"],
     });
     expect(got).toEqual(["registrations.view", "reports.view"]);
   });

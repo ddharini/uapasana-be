@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AdminInvite } from "@prisma/client";
 
 import { INVITE_ROLES, MANDALS, MOBILE_E164 } from "./event";
+import { readExceptions } from "./permissions";
 
 /**
  * Admin invites: the token, the link it goes into, what `POST /admin/invites`
@@ -75,6 +76,8 @@ export function toInviteDto(invite: AdminInvite) {
     name: invite.name,
     role: invite.role,
     mandal: invite.mandal,
+    /** Has permission exceptions waiting to be applied when it is accepted. */
+    hasExceptions: readExceptions(invite.exceptions) !== null,
     status: inviteState(invite),
     invitedByName: invite.invitedByName,
     expiresAt: invite.expiresAt,
