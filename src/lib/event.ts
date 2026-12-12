@@ -135,6 +135,7 @@ export const MANDALS = [
   "Jasdan",
   "Visnagar",
   "Delhi",
+  "Uttar Pradesh",
   "South Gujarat",
   "North Gujarat",
   "Central Gujarat",
