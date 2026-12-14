@@ -1,15 +1,15 @@
 /**
- * Takes a database backup to Cloudflare R2 now, then keeps only the newest two.
+ * Takes a database backup to Cloudflare R2 now, then keeps only the newest three.
  *
  *   pnpm backup:db             back up the database in DATABASE_URL
- *   pnpm backup:db --if-due    only if the newest backup is 12 hours old — what the server does
+ *   pnpm backup:db --if-due    only if none was taken since the last backup time — what the server does
  *   pnpm backup:db --out <dir> save the archive to a folder on this computer instead; R2 is not
  *                              touched and nothing is deleted
  *
- * The server does this by itself every 12 hours in production (src/lib/backup.ts). This is for
+ * The server does this by itself at 6 am, 2 pm and 10 pm IST in production (src/lib/backup.ts). This is for
  * the first backup after setting the R2 keys, and for one just before a risky change.
  *
- * It deletes older backups to keep two, so run it against the database you mean: the host is
+ * It deletes older backups to keep three, so run it against the database you mean: the host is
  * printed first, because DATABASE_URL in .env has pointed at other projects' databases before.
  */
 import "../src/env";
@@ -61,7 +61,9 @@ async function main() {
     ? await backupIfDue(config)
     : await runBackup(config);
   if (!result) {
-    console.log("Not due: the newest backup is less than 12 hours old.");
+    console.log(
+      "Not due: there is already a backup since the last backup time (6 am, 2 pm, 10 pm IST)."
+    );
     return;
   }
   console.log(

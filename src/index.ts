@@ -90,7 +90,7 @@ async function startServer() {
       resumeBroadcasts().catch(error =>
         console.error("[Broadcast] Could not resume sends:", error)
       );
-      // A database copy to R2 every 12 hours, newest two kept (production only).
+      // A database copy to R2 at 6 am, 2 pm and 10 pm IST, newest three kept (production only).
       startBackupSchedule();
       startIdPurgeSchedule();
       // The registration report on WhatsApp at 4 pm IST to DAILY_REPORT_TO (production only).

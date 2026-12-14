@@ -9,7 +9,7 @@ import {
 } from "@aws-sdk/client-s3";
 
 /**
- * Database backups to Cloudflare R2: a full copy every 12 hours, the newest two kept.
+ * Database backups to Cloudflare R2: a full copy three times a day, the newest three kept.
  *
  * **The archive is a mongodump directory, tarred and gzipped** — `<db>/<collection>.bson` and
  * `<db>/<collection>.metadata.json` — so the restore is the stock tool and nothing of ours:
@@ -24,21 +24,32 @@ import {
  * on `contactMobile` and the Assistant's TTLs included — restored, they are rebuilt too.
  *
  * **R2 is the only record of when the last backup ran.** There is no Prisma model for it: the
- * scheduler lists the bucket and backs up when the newest object is 12 hours old. That makes it
- * survive restarts — Hostinger stops an idle app and starts it on the next request (§4.1), so a
- * timer that only counted from boot could go days without firing.
+ * scheduler lists the bucket and backs up when the newest object is from before the latest backup
+ * time. That makes it survive restarts — Hostinger stops an idle app and starts it on the next
+ * request (§4.1), so a timer that only counted from boot could go days without firing.
  *
  * **Old copies are deleted only after a new one has uploaded**, and only objects whose key this
- * file would have written. A failed backup leaves both previous ones in place; a stranger's file
+ * file would have written. A failed backup leaves the previous ones in place; a stranger's file
  * under the same prefix is never touched.
  */
 
-/** How often a backup is due, and how many to keep. The owner asked for 12 hours and 2. */
-export const BACKUP_EVERY_MS = 12 * 60 * 60 * 1000;
-export const BACKUPS_KEPT = 2;
+/**
+ * The hours, India time, a backup is due: 6 am, 2 pm and 10 pm. In ascending order.
+ *
+ * Times of day rather than "8 hours since the last one", because that drifts: every late check
+ * and every hour the app spent stopped pushed all the later backups back too. On the 12-hour rule
+ * this replaced, two copies in a row landed 18 h 43 min apart (13–14 Dec 2026).
+ */
+export const BACKUP_HOURS_IST = [6, 14, 22];
+/** A full day of them. */
+export const BACKUPS_KEPT = 3;
+
+/** India has no daylight saving: IST is always UTC+5:30. */
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 
 /** How often the scheduler asks R2 whether one is due. Cheap: one LIST call. */
-const CHECK_EVERY_MS = 60 * 60 * 1000;
+const CHECK_EVERY_MS = 15 * 60 * 1000;
 /** The first check waits this long after boot, so a restart loop cannot hammer the bucket. */
 const FIRST_CHECK_AFTER_MS = 60 * 1000;
 
@@ -119,10 +130,23 @@ export function backupsToDelete(sortedNewestFirst: { Key: string }[], keep = BAC
   return sortedNewestFirst.slice(keep).map(object => object.Key);
 }
 
-/** Due when there is no backup, or the newest one is at least 12 hours old. */
+/** The most recent backup time at or before `now` — last night's 10 pm, before 6 am. */
+export function latestBackupTime(now: Date): Date {
+  const dayMs = 24 * HOUR_MS;
+  const midnightIst = Math.floor((now.getTime() + IST_OFFSET_MS) / dayMs) * dayMs - IST_OFFSET_MS;
+  const today = BACKUP_HOURS_IST.map(hour => midnightIst + hour * HOUR_MS);
+  const passed = today.filter(time => time <= now.getTime());
+  return new Date(passed.at(-1) ?? today[today.length - 1] - dayMs);
+}
+
+/**
+ * Due when there is no backup, or the newest one is from before the latest backup time. Times
+ * missed while the app was stopped are made up with one backup, not one each: they would be
+ * identical.
+ */
 export function isBackupDue(newest: { LastModified?: Date } | undefined, now = new Date()) {
   if (!newest?.LastModified) return true;
-  return now.getTime() - newest.LastModified.getTime() >= BACKUP_EVERY_MS;
+  return newest.LastModified < latestBackupTime(now);
 }
 
 // ---------------------------------------------------------------------------
@@ -281,7 +305,7 @@ export interface BackupResult {
   deleted: string[];
 }
 
-/** Takes a backup now, uploads it, then trims to the newest two. */
+/** Takes a backup now, uploads it, then trims to the newest three. */
 export async function runBackup(config: BackupConfig): Promise<BackupResult> {
   const { url, dbName } = databaseTarget();
   const startedAt = new Date();
@@ -298,7 +322,7 @@ export async function runBackup(config: BackupConfig): Promise<BackupResult> {
     })
   );
 
-  // Listed after the upload, so the new one is counted among the two kept. One at a time:
+  // Listed after the upload, so the new one is counted among those kept. One at a time:
   // DeleteObjects needs a Content-MD5 the SDK no longer sends by default, and there are
   // rarely more than one or two to remove.
   const deleted = backupsToDelete(ourBackups(await listAll(config), config.prefix, dbName));
@@ -315,11 +339,14 @@ export async function runBackup(config: BackupConfig): Promise<BackupResult> {
   };
 }
 
-/** Runs a backup if the newest one in R2 is 12 hours old (or there is none). */
-export async function backupIfDue(config: BackupConfig): Promise<BackupResult | null> {
+/** Runs a backup if none has been taken since the latest backup time. */
+export async function backupIfDue(
+  config: BackupConfig,
+  now = new Date()
+): Promise<BackupResult | null> {
   const { dbName } = databaseTarget();
   const [newest] = ourBackups(await listAll(config), config.prefix, dbName);
-  if (!isBackupDue(newest)) return null;
+  if (!isBackupDue(newest, now)) return null;
   return runBackup(config);
 }
 
@@ -330,7 +357,7 @@ export async function backupIfDue(config: BackupConfig): Promise<BackupResult | 
 let running: Promise<unknown> | null = null;
 
 /**
- * Starts the hourly "is one due?" check inside the API process.
+ * Starts the 15-minute "is one due?" check inside the API process.
  *
  * In the API rather than the worker because the worker runs nowhere: Hostinger hosts one Node
  * app per repo, and `JobKind` is `never` (§2). On only in production, unless `BACKUP_SCHEDULE=on`
@@ -370,6 +397,7 @@ export function startBackupSchedule() {
   setTimeout(check, FIRST_CHECK_AFTER_MS).unref();
   setInterval(check, CHECK_EVERY_MS).unref();
   console.log(
-    `[Backup] Every 12 hours to r2://${config.bucket}/${config.prefix}, newest ${BACKUPS_KEPT} kept.`
+    `[Backup] Daily at ${BACKUP_HOURS_IST.map(hour => `${hour}:00`).join(", ")} IST to ` +
+      `r2://${config.bucket}/${config.prefix}, newest ${BACKUPS_KEPT} kept.`
   );
 }

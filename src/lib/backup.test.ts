@@ -1,6 +1,6 @@
 /**
  * Backups delete things, so these pin what decides what goes: only this database's own
- * backups, only past the newest two, and only once the new one has uploaded. Plus the parts a
+ * backups, only past the newest three, and only once the new one has uploaded. Plus the parts a
  * restore depends on — a tar header `tar` accepts, and the database read from DATABASE_URL.
  */
 import { gunzipSync } from "zlib";
@@ -69,6 +69,7 @@ import {
   buildArchive,
   databaseTarget,
   isBackupDue,
+  latestBackupTime,
   ourBackups,
   runBackup,
   tarHeader,
@@ -106,8 +107,9 @@ describe("backupKey", () => {
 describe("ourBackups / backupsToDelete", () => {
   const key = (iso: string, db = "upasanadb") => ({ Key: backupKey("db-backups/", db, at(iso)) });
 
-  it("keeps the newest two and deletes the rest", () => {
+  it("keeps the newest three and deletes the rest", () => {
     const listed = [
+      key("2027-01-30T18:00:00Z"),
       key("2027-01-29T06:00:00Z"),
       key("2027-01-30T06:00:00Z"),
       key("2027-01-28T18:00:00Z"),
@@ -135,12 +137,59 @@ describe("ourBackups / backupsToDelete", () => {
   });
 });
 
+describe("latestBackupTime", () => {
+  const latest = (iso: string) => latestBackupTime(at(iso)).toISOString();
+  it("is 6 am, 2 pm or 10 pm in India, from the minute it strikes", () => {
+    expect(latest("2027-01-30T06:00:00+05:30")).toBe("2027-01-30T00:30:00.000Z");
+    expect(latest("2027-01-30T13:59:59+05:30")).toBe("2027-01-30T00:30:00.000Z");
+    expect(latest("2027-01-30T14:00:00+05:30")).toBe("2027-01-30T08:30:00.000Z");
+    expect(latest("2027-01-30T22:00:00+05:30")).toBe("2027-01-30T16:30:00.000Z");
+  });
+  it("is last night's 10 pm until 6 am, across both the Indian and the UTC midnight", () => {
+    for (const time of ["00:00:00", "03:00:00", "05:29:59", "05:30:00", "05:59:59"])
+      expect(latest(`2027-01-30T${time}+05:30`)).toBe("2027-01-29T16:30:00.000Z");
+  });
+});
+
 describe("isBackupDue", () => {
-  const now = at("2027-01-30T18:00:00Z");
+  const now = at("2027-01-30T14:05:00+05:30");
   it("is due with no backup at all", () => expect(isBackupDue(undefined, now)).toBe(true));
-  it("is due at 12 hours, not before", () => {
-    expect(isBackupDue({ LastModified: at("2027-01-30T06:00:00Z") }, now)).toBe(true);
-    expect(isBackupDue({ LastModified: at("2027-01-30T06:00:01Z") }, now)).toBe(false);
+  it("is due when the newest backup is from before the latest backup time", () => {
+    expect(isBackupDue({ LastModified: at("2027-01-30T13:59:59+05:30") }, now)).toBe(true);
+    expect(isBackupDue({ LastModified: at("2027-01-30T14:00:00+05:30") }, now)).toBe(false);
+  });
+
+  /** Takes a backup whenever a check finds one due; returns when, as `DD HH:mm` India time. */
+  const simulate = (from: string, to: string, appRunning: (hourIst: number) => boolean) => {
+    const taken: string[] = [];
+    let newest: { LastModified: Date } | undefined = { LastModified: at(from) };
+    for (let t = at(from).getTime(); t < at(to).getTime(); t += 15 * 60 * 1000) {
+      const ist = new Date(t + 330 * 60 * 1000);
+      if (!appRunning(ist.getUTCHours()) || !isBackupDue(newest, new Date(t))) continue;
+      // It finishes a few seconds after the check that started it, which is what made an
+      // "8 hours since the last one" rule slip by a check every time.
+      newest = { LastModified: new Date(t + 5000) };
+      taken.push(ist.toISOString().slice(8, 16).replace("T", " "));
+    }
+    return taken;
+  };
+
+  it("takes exactly three a day, without drifting", () => {
+    const taken = simulate("2027-01-01T00:07:00+05:30", "2027-01-31T00:07:00+05:30", () => true);
+    expect(taken).toHaveLength(90);
+    expect(taken.slice(-3)).toEqual(["30 06:07", "30 14:07", "30 22:07"]);
+  });
+
+  it("makes up a time missed while the app was stopped, and the next is still on time", () => {
+    const awake = (hour: number) => hour >= 9;
+    expect(simulate("2027-01-01T00:00:00+05:30", "2027-01-03T00:00:00+05:30", awake)).toEqual([
+      "01 09:00",
+      "01 14:00",
+      "01 22:00",
+      "02 09:00",
+      "02 14:00",
+      "02 22:00",
+    ]);
   });
 });
 
@@ -199,13 +248,18 @@ describe("runBackup", () => {
     LastModified: at(iso),
   });
 
-  it("uploads first, then trims to the newest two", async () => {
-    s3.objects = [old("2026-01-29T06:00:00Z"), old("2026-01-29T18:00:00Z")];
+  it("uploads first, then trims to the newest three", async () => {
+    s3.objects = [
+      old("2026-01-29T06:00:00Z"),
+      old("2026-01-29T18:00:00Z"),
+      old("2026-01-30T06:00:00Z"),
+    ];
     const result = await runBackup(backupConfig()!);
     expect(s3.calls[0]).toMatch(/^put /);
     expect(result.deleted).toEqual(["db-backups/upasanadb-2026-01-29T06-00-00Z.tar.gz"]);
     expect(s3.objects.map(object => object.Key)).toEqual([
       "db-backups/upasanadb-2026-01-29T18-00-00Z.tar.gz",
+      "db-backups/upasanadb-2026-01-30T06-00-00Z.tar.gz",
       result.key,
     ]);
   });
@@ -218,9 +272,9 @@ describe("runBackup", () => {
     expect(s3.objects).toHaveLength(2);
   });
 
-  it("does nothing when the newest backup is under 12 hours old", async () => {
-    s3.objects = [{ ...old("2026-01-29T06:00:00Z"), LastModified: new Date() }];
-    expect(await backupIfDue(backupConfig()!)).toBeNull();
+  it("does nothing when there is a backup since the latest backup time", async () => {
+    s3.objects = [old("2026-01-29T14:01:00+05:30")];
+    expect(await backupIfDue(backupConfig()!, at("2026-01-29T21:59:00+05:30"))).toBeNull();
     expect(s3.calls).toEqual(["list"]);
   });
 });
