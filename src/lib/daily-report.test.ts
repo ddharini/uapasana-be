@@ -23,7 +23,16 @@ vi.mock("./whatsapp", async importOriginal => ({
 
 import {
   DAILY_REPORT_PURPOSE,
+  LINK_REPORT,
+  LINK_REPORT_PURPOSE,
+  REGISTRATION_REPORT,
   YOUTH_REPORT,
+  linkMessageMode,
+  linkReportConfig,
+  linkTemplateValues,
+  mandalMovers,
+  reportSheets,
+  scheduledReports,
   YOUTH_REPORT_PURPOSE,
   sendReportIfDue,
   youthReportConfig,
@@ -40,6 +49,7 @@ import {
   templateValues,
 } from "./daily-report";
 import { templateComponents } from "./whatsapp";
+import { reportLinkKey } from "./report-link";
 
 const at = new Date("2026-11-21T10:30:00Z"); // 4:00 pm IST
 
@@ -358,5 +368,110 @@ describe("templateComponents with an image", () => {
       { type: "header", parameters: [{ type: "image", image: { id: "987" } }] },
       { type: "body", parameters: [{ type: "text", text: "a" }] },
     ]);
+  });
+});
+
+describe("the sheet model behind both the file and the live page", () => {
+  it("has the workbook's sheets: by mandal, totals, then one per mandal, biggest first", () => {
+    const all = [
+      registration({ mandal: "Baroda" }),
+      registration({ mandal: "Surat" }),
+      registration({ mandal: "Surat" }),
+      registration({ mandal: "Mumbai", status: "cancelled" }),
+    ];
+    const sheets = reportSheets(all, at);
+    expect(sheets.map(s => s.name)).toEqual(["Devotees by mandal", "Mandal totals", "Surat", "Baroda"]);
+    const grouped = sheets[0]!;
+    expect(grouped.rows.map(r => r.kind)).toEqual([
+      "title", "note",
+      "blank", "band", "header", "data", "data",
+      "blank", "band", "header", "data",
+    ]);
+    expect(grouped.rows[3]).toEqual({ kind: "band", cells: ["Surat — 2 devotees"], span: true });
+    expect(sheets[2]!.frozenRows).toBe(1);
+    // An empty cell is null, never "" — the page and the file both read it as empty.
+    expect(grouped.rows[5]!.cells).not.toContain("");
+    const totals = sheets[1]!.rows.at(-1)!;
+    expect(totals).toEqual({ kind: "total", cells: ["Total", 3, 3] });
+  });
+});
+
+describe("mandalMovers", () => {
+  it("names the three mandals with the most new people, biggest first", () => {
+    const fresh = new Date("2026-11-21T08:00:00Z");
+    const two = [person(), person({ isPrimary: false })];
+    const all = [
+      registration({ mandal: "Surat", createdAt: fresh, members: two }),
+      registration({ mandal: "Baroda", createdAt: fresh, members: [...two, person()] }),
+      registration({ mandal: "Anand", createdAt: fresh }),
+      registration({ mandal: "Mumbai", createdAt: fresh }),
+      registration({ mandal: "Pune", createdAt: fresh, status: "cancelled", members: [...two, ...two] }),
+      registration({ mandal: "Delhi", members: [...two, ...two] }), // older than 24 h
+    ];
+    expect(mandalMovers(all, at)).toBe("Baroda +3, Surat +2, Anand +1");
+  });
+
+  it("says none when nobody registered in the 24 hours before", () => {
+    expect(mandalMovers([registration()], at)).toBe("none");
+  });
+});
+
+describe("the live link message", () => {
+  afterEach(() => {
+    for (const key of ["DAILY_REPORT_TO", "YC_REPORT_TO", "REPORT_LINK_MESSAGE"]) delete process.env[key];
+    vi.clearAllMocks();
+  });
+
+  it("gives seven values, none with a newline", () => {
+    const values = linkTemplateValues(
+      [registration({ createdAt: new Date("2026-11-21T08:00:00Z") })],
+      at
+    );
+    expect(values).toEqual([
+      "21 Nov 2026, 4:00 pm",
+      "1",
+      "1",
+      "1 person in 1 registration",
+      "Surat +1",
+      "1",
+      "1 devotee",
+    ]);
+    for (const value of values) expect(value).not.toMatch(/\n/);
+  });
+
+  it("goes once to everyone on either report's list", () => {
+    process.env.DAILY_REPORT_TO = "+919811111111, +919822222222";
+    process.env.YC_REPORT_TO = "+919822222222, +919833333333";
+    expect(linkReportConfig().recipients).toEqual(["919811111111", "919822222222", "919833333333"]);
+  });
+
+  it("is off until REPORT_LINK_MESSAGE says both or only", () => {
+    expect(linkMessageMode(undefined)).toBe("off");
+    expect(linkMessageMode("nonsense")).toBe("off");
+    expect(scheduledReports("off")).toEqual([REGISTRATION_REPORT, YOUTH_REPORT]);
+    expect(scheduledReports("both")).toEqual([REGISTRATION_REPORT, YOUTH_REPORT, LINK_REPORT]);
+    expect(scheduledReports(linkMessageMode(" Only "))).toEqual([LINK_REPORT]);
+  });
+
+  it("uploads no file and puts the link's key on the button", async () => {
+    process.env.DAILY_REPORT_TO = "+919811111111";
+    db.registration.findMany.mockResolvedValue([registration()]);
+    db.whatsAppMessage.findMany.mockResolvedValue([]);
+    wa.sendWhatsAppTemplate.mockResolvedValue({ waMessageId: "wamid.link" });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await sendReportIfDue(LINK_REPORT, new Date("2026-11-24T10:31:00Z"));
+
+    expect(db.whatsAppMessage.findMany.mock.calls[0][0].where.purpose).toBe(LINK_REPORT_PURPOSE);
+    expect(wa.uploadWhatsAppMedia).not.toHaveBeenCalled();
+    const sent = wa.sendWhatsAppTemplate.mock.calls[0][0];
+    expect(sent).toMatchObject({
+      to: "919811111111",
+      template: "daily_report_live_link",
+      buttonUrl: reportLinkKey(),
+      usage: { endpoint: LINK_REPORT_PURPOSE },
+    });
+    expect(sent.document).toBeUndefined();
+    expect(sent.body).toHaveLength(7);
   });
 });

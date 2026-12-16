@@ -76,6 +76,12 @@ export const WHATSAPP_TEMPLATES = {
   /** Document header; {{1}} when, {{2}} devotees attending, {{3}} new in the last 24 hours. Utility, English. */
   youthReport: () =>
     process.env.WA_TEMPLATE_YC_REPORT || "daily_youth_convention_registrations_report",
+  /**
+   * No header; {{1}} when, {{2}} registrations, {{3}} people, {{4}} new in 24 h, {{5}} the
+   * mandals that grew most, {{6}} Youth Convention attending, {{7}} of them new; a "Visit
+   * website" button whose URL ends in the live report's key. Utility, English.
+   */
+  linkReport: () => process.env.WA_TEMPLATE_LINK_REPORT || "daily_report_live_link",
   /** {{1}} contact's name, {{2}} event, {{3}} where everyone stays, on one line. Paused feature. */
   stayDetails: () => process.env.WA_TEMPLATE_ROOM_DETAILS || "room_details",
 };

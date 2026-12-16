@@ -3,6 +3,7 @@ import writeXlsxFile, { type Row } from "write-excel-file/node";
 
 import { prisma } from "../utils/db";
 import { EVENT_NAME } from "./event";
+import { reportLinkKey } from "./report-link";
 import {
   WHATSAPP_TEMPLATES,
   WhatsAppSendError,
@@ -58,6 +59,8 @@ export const DAILY_REPORT_PURPOSE = "whatsapp:daily_report";
 export const DAILY_REPORT_TEST_PURPOSE = "whatsapp:daily_report_test";
 export const YOUTH_REPORT_PURPOSE = "whatsapp:daily_youth_report";
 export const YOUTH_REPORT_TEST_PURPOSE = "whatsapp:daily_youth_report_test";
+export const LINK_REPORT_PURPOSE = "whatsapp:daily_report_link";
+export const LINK_REPORT_TEST_PURPOSE = "whatsapp:daily_report_link_test";
 
 const DEFAULT_AT = "16:00";
 const MAX_ATTEMPTS_PER_DAY = 3;
@@ -120,6 +123,34 @@ export function youthReportConfig(): DailyReportConfig {
   const to = process.env.YC_REPORT_TO?.trim() || process.env.DAILY_REPORT_TO;
   const at = process.env.YC_REPORT_AT?.trim() || process.env.DAILY_REPORT_AT;
   return { recipients: parseRecipients(to), atMinutes: parseReportTime(at) };
+}
+
+/**
+ * The link message's: everyone who gets either report — one message each, since
+ * the live page holds both — at the registration report's time.
+ */
+export function linkReportConfig(): DailyReportConfig {
+  const recipients = new Set([
+    ...dailyReportConfig().recipients,
+    ...youthReportConfig().recipients,
+  ]);
+  return { recipients: [...recipients], atMinutes: dailyReportConfig().atMinutes };
+}
+
+/**
+ * `REPORT_LINK_MESSAGE` — which messages go at the day's hour (owner, 2026-12-16:
+ * a live link instead of Excel files anyone can edit by mistake, both for a while
+ * at first):
+ *
+ * - `off` (the default) — the two Excel messages, as before. Stays so until the
+ *   link template is approved on Meta: a send with an unapproved template fails.
+ * - `both` — the two Excel messages and the link message.
+ * - `only` — the link message alone.
+ */
+export type LinkMessageMode = "off" | "both" | "only";
+export function linkMessageMode(value = process.env.REPORT_LINK_MESSAGE): LinkMessageMode {
+  const mode = value?.trim().toLowerCase();
+  return mode === "both" || mode === "only" ? mode : "off";
 }
 
 // ---------------------------------------------------------------------------
@@ -226,6 +257,43 @@ export function youthTemplateValues(all: ReportRegistration[], at: Date): string
   return [formatIst(at), String(attending), `${fresh} ${fresh === 1 ? "devotee" : "devotees"}`];
 }
 
+/** How many mandals the link message names as having grown most. */
+const MOVERS_SHOWN = 3;
+
+/**
+ * "Surat +12, Baroda +8, Mumbai +5": the mandals with the most people registered
+ * in the 24 hours before, biggest first, on one line (Meta refuses a newline in
+ * a value). Counts people, as the report's lists do.
+ */
+export function mandalMovers(all: ReportRegistration[], at: Date): string {
+  const since = at.getTime() - 24 * 60 * 60 * 1000;
+  const grew = new Map<string, number>();
+  for (const r of all.filter(isActive)) {
+    if (r.createdAt.getTime() < since) continue;
+    grew.set(r.mandal, (grew.get(r.mandal) ?? 0) + r.members.length);
+  }
+  const top = [...grew.entries()]
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, MOVERS_SHOWN);
+  return top.length ? top.map(([mandal, n]) => `${mandal} +${n}`).join(", ") : "none";
+}
+
+/**
+ * The link template's {{1}}…{{7}}: the registration report's four, the mandals
+ * that grew most, then the Youth Convention's attending and new. The button's
+ * value is the link's key, not part of these.
+ */
+export function linkTemplateValues(all: ReportRegistration[], at: Date): string[] {
+  const [, attending, youthFresh] = youthTemplateValues(all, at);
+  return [
+    ...templateValues(summarise(all, at)),
+    mandalMovers(all, at),
+    attending ?? "0",
+    youthFresh ?? "0 devotees",
+  ];
+}
+
 export const reportFileName = (report: DailyReport) =>
   `registration-report-${istClock(report.at).date}.xlsx`;
 
@@ -317,8 +385,6 @@ export function devoteeRows(
   }));
 }
 
-const HEADER_STYLE = { fontWeight: "bold" as const, backgroundColor: "#E8EEF7" };
-
 type Column = [header: string, key: keyof DevoteeRow, width: number];
 const ALL_COLUMNS: Column[] = [
   ["Sr", "sr", 5],
@@ -381,25 +447,58 @@ const YOUTH_LAYOUT: WorkbookLayout = {
   totalLabel: "Total devotees attending",
 };
 
-/** Excel refuses \ / ? * [ ] : in a sheet name, and more than 31 characters. */
+/** Excel refuses \\ / ? * [ ] : in a sheet name, and more than 31 characters. */
 const sheetName = (name: string) => name.replace(/[\\/?*[\]:]/g, " ").slice(0, 31);
 
+/*
+ * The sheet model. Both the .xlsx file and the live report page
+ * (lib/report-link.ts, `/live-report/<key>` on the frontend) are drawn from it,
+ * so the page can never show a different sheet, row or wording from the file
+ * the team already knows. A row's look comes from its kind alone, the same in
+ * both: `ROW_STYLE` here, and its mirror in upasana-fe
+ * src/features/live-report/sheet.ts.
+ */
+
+/** What a row is, which decides how it looks. */
+export type SheetRowKind = "title" | "note" | "blank" | "band" | "header" | "data" | "total";
+
+export interface SheetRow {
+  kind: SheetRowKind;
+  /** One per column (fewer is fine); null is an empty cell. */
+  cells: (string | number | null)[];
+  /** The first cell spans the whole table: the titles and mandal bands of "Devotees by mandal". */
+  span?: true;
+}
+
+export interface ReportSheet {
+  name: string;
+  /** Excel's column widths, in characters. */
+  widths: number[];
+  rows: SheetRow[];
+  /** Rows kept on screen while scrolling (Excel's sticky rows). */
+  frozenRows: number;
+}
+
+const HEADER_STYLE = { fontWeight: "bold" as const, backgroundColor: "#E8EEF7" };
+const ROW_STYLE: Record<SheetRowKind, Record<string, unknown>> = {
+  title: { fontWeight: "bold", fontSize: 14 },
+  note: {},
+  blank: {},
+  band: { fontWeight: "bold", fontSize: 12, backgroundColor: "#FCE9C8" },
+  header: HEADER_STYLE,
+  data: {},
+  total: { fontWeight: "bold" },
+};
+
 /** The three kinds of sheet, for the people given, in the layout given. */
-async function workbook(everyone: DevoteeRow[], layout: WorkbookLayout, at: Date): Promise<Buffer> {
+function sheets(everyone: DevoteeRow[], layout: WorkbookLayout, at: Date): ReportSheet[] {
   const { columns } = layout;
-  const widths = columns.map(([, , width]) => ({ width }));
-  const headerRow = (): Row => columns.map(([header]) => ({ value: header, ...HEADER_STYLE }));
-  const devoteeRow = (row: DevoteeRow): Row =>
-    columns.map(([, key]) => {
-      const value = row[key];
-      if (value === "") return null;
-      return typeof value === "number" ? { value, type: Number } : { value, type: String };
-    });
-  /** A cell spanning the whole table, then the empty cells it covers. */
-  const spanRow = (cell: Record<string, unknown>): Row => [
-    { ...cell, columnSpan: columns.length } as Row[number],
-    ...columns.slice(1).map(() => null),
-  ];
+  const widths = columns.map(([, , width]) => width);
+  const headerRow = (): SheetRow => ({ kind: "header", cells: columns.map(([header]) => header) });
+  const devoteeRow = (row: DevoteeRow): SheetRow => ({
+    kind: "data",
+    cells: columns.map(([, key]) => (row[key] === "" ? null : row[key])),
+  });
   const asOf = longDay(istClock(at).date);
 
   // By mandal, biggest first; Sr starts again at 1 in each.
@@ -409,86 +508,105 @@ async function workbook(everyone: DevoteeRow[], layout: WorkbookLayout, at: Date
     .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
     .map(([mandal, rows]) => [mandal, rows.map((row, i) => ({ ...row, sr: i + 1 }))] as const);
 
-  const grouped: Row[] = [
-    spanRow({ value: layout.title(everyone.length), fontWeight: "bold", fontSize: 14 }),
-    spanRow({ value: layout.note(asOf) }),
+  const grouped: SheetRow[] = [
+    { kind: "title", cells: [layout.title(everyone.length)], span: true },
+    { kind: "note", cells: [layout.note(asOf)], span: true },
   ];
   for (const [mandal, rows] of groups) {
-    grouped.push(columns.map(() => null));
-    grouped.push(
-      spanRow({
-        value: `${mandal} — ${rows.length} ${rows.length === 1 ? "devotee" : "devotees"}`,
-        fontWeight: "bold",
-        fontSize: 12,
-        backgroundColor: "#FCE9C8",
-      })
-    );
+    grouped.push({ kind: "blank", cells: [] });
+    grouped.push({
+      kind: "band",
+      cells: [`${mandal} — ${rows.length} ${rows.length === 1 ? "devotee" : "devotees"}`],
+      span: true,
+    });
     grouped.push(headerRow());
     for (const row of rows) grouped.push(devoteeRow(row));
   }
 
   const registrationsIn = (rows: DevoteeRow[]) => new Set(rows.map(row => row.regCode)).size;
-  const bold = (value: string) => ({ value, fontWeight: "bold" as const });
-  const count = (value: number, isBold = false) => ({
-    value,
-    type: Number,
-    ...(isBold ? { fontWeight: "bold" as const } : {}),
-  });
   // The registration export has a Registrations column between Mandal and Devotees.
-  const line = (label: Row[number], rows: DevoteeRow[], isBold = false): Row =>
-    layout.countRegistrations
-      ? [label, count(registrationsIn(rows), isBold), count(rows.length, isBold)]
-      : [label, count(rows.length, isBold)];
-  const empty = (): Row => (layout.countRegistrations ? [null, null, null] : [null, null]);
-  const pad = (cell: Row[number]): Row => [cell, ...empty().slice(1)];
-  const totals: Row[] = [
-    pad({ value: layout.totalsTitle, fontWeight: "bold", fontSize: 14 }),
-    pad({ value: layout.totalsNote(asOf) }),
-    empty(),
+  const counts = (rows: DevoteeRow[]) =>
+    layout.countRegistrations ? [registrationsIn(rows), rows.length] : [rows.length];
+  const totals: SheetRow[] = [
+    { kind: "title", cells: [layout.totalsTitle] },
+    { kind: "note", cells: [layout.totalsNote(asOf)] },
+    { kind: "blank", cells: [] },
     ...(layout.countRegistrations
-      ? [[bold("Total registrations"), count(registrationsIn(everyone), true), null] as Row]
+      ? [{ kind: "total" as const, cells: ["Total registrations", registrationsIn(everyone)] }]
       : []),
-    layout.countRegistrations
-      ? [bold(layout.totalLabel), count(everyone.length, true), null]
-      : [bold(layout.totalLabel), count(everyone.length, true)],
-    empty(),
-    [
-      { value: "Mandal", ...HEADER_STYLE },
-      ...(layout.countRegistrations ? [{ value: "Registrations", ...HEADER_STYLE }] : []),
-      { value: "Devotees", ...HEADER_STYLE },
-    ],
-    ...groups.map(([mandal, rows]) => line({ value: mandal }, rows)),
-    line(bold("Total"), everyone, true),
+    { kind: "total", cells: [layout.totalLabel, everyone.length] },
+    { kind: "blank", cells: [] },
+    {
+      kind: "header",
+      cells: ["Mandal", ...(layout.countRegistrations ? ["Registrations"] : []), "Devotees"],
+    },
+    ...groups.map(([mandal, rows]): SheetRow => ({ kind: "data", cells: [mandal, ...counts(rows)] })),
+    { kind: "total", cells: ["Total", ...counts(everyone)] },
   ];
 
-  return writeXlsxFile([
-    { sheet: "Devotees by mandal", data: grouped, columns: widths },
+  return [
+    { name: "Devotees by mandal", widths, rows: grouped, frozenRows: 0 },
     {
-      sheet: "Mandal totals",
-      data: totals,
-      columns: layout.countRegistrations
-        ? [{ width: 40 }, { width: 14 }, { width: 10 }]
-        : [{ width: 40 }, { width: 10 }],
+      name: "Mandal totals",
+      widths: layout.countRegistrations ? [40, 14, 10] : [40, 10],
+      rows: totals,
+      frozenRows: 0,
     },
     ...groups.map(([mandal, rows]) => ({
-      sheet: sheetName(mandal),
-      data: [headerRow(), ...rows.map(devoteeRow)],
-      columns: widths,
-      stickyRowsCount: 1,
+      name: sheetName(mandal),
+      widths,
+      rows: [headerRow(), ...rows.map(devoteeRow)],
+      frozenRows: 1,
     })),
-  ]).toBuffer();
+  ];
 }
+
+/** One sheet of the model as write-excel-file rows: every row as wide as the sheet. */
+function excelRows(sheet: ReportSheet): Row[] {
+  const width = sheet.widths.length;
+  return sheet.rows.map(row => {
+    const style = ROW_STYLE[row.kind];
+    const cells: Row = Array.from({ length: width }, (_, i) => {
+      const value = row.cells[i] ?? null;
+      if (value === null) return null;
+      return typeof value === "number"
+        ? { value, type: Number, ...style }
+        : { value, type: String, ...style };
+    });
+    if (row.span && cells[0]) cells[0] = { ...cells[0], columnSpan: width } as Row[number];
+    return cells;
+  });
+}
+
+async function workbook(model: ReportSheet[]): Promise<Buffer> {
+  return writeXlsxFile(
+    model.map(sheet => ({
+      sheet: sheet.name,
+      data: excelRows(sheet),
+      columns: sheet.widths.map(width => ({ width })),
+      ...(sheet.frozenRows > 0 ? { stickyRowsCount: sheet.frozenRows } : {}),
+    }))
+  ).toBuffer();
+}
+
+/** The registration report's sheets. */
+export const reportSheets = (all: ReportRegistration[], at: Date) =>
+  sheets(devoteeRows(all), REGISTRATIONS_LAYOUT, at);
+
+/** The Youth Convention report's sheets: only devotees who said they will attend. */
+export const youthSheets = (all: ReportRegistration[], at: Date) =>
+  sheets(devoteeRows(all, attendsYouth), YOUTH_LAYOUT, at);
 
 /** The registration report's workbook. */
 export const reportWorkbook = (all: ReportRegistration[], at: Date) =>
-  workbook(devoteeRows(all), REGISTRATIONS_LAYOUT, at);
+  workbook(reportSheets(all, at));
 
-/** The Youth Convention report's workbook: only devotees who said they will attend. */
+/** The Youth Convention report's workbook. */
 export const youthWorkbook = (all: ReportRegistration[], at: Date) =>
-  workbook(devoteeRows(all, attendsYouth), YOUTH_LAYOUT, at);
+  workbook(youthSheets(all, at));
 
 /** Every registration but dummy data, as both reports read them. */
-const loadRegistrations = () =>
+export const loadRegistrations = () =>
   prisma.registration.findMany({
     where: { isSample: false },
     select: {
@@ -521,10 +639,10 @@ export async function buildDailyReport(at = new Date()) {
 // The two reports
 // ---------------------------------------------------------------------------
 
-/** A built report: the file, its name, and the template's values. */
+/** A built report: the file and its name (none for the link message), and the template's values. */
 export interface BuiltReport {
-  bytes: Buffer;
-  filename: string;
+  bytes?: Buffer;
+  filename?: string;
   values: string[];
   /** For the log line. */
   summary: string;
@@ -537,6 +655,8 @@ export interface ReportKind {
   template: () => string;
   config: () => DailyReportConfig;
   build: (at: Date) => Promise<BuiltReport>;
+  /** The suffix of the template's "Visit website" button, for a template that has one. */
+  buttonUrl?: () => string;
 }
 
 export const REGISTRATION_REPORT: ReportKind = {
@@ -574,7 +694,33 @@ export const YOUTH_REPORT: ReportKind = {
   },
 };
 
+/**
+ * The live link (lib/report-link.ts) with the day's numbers, instead of a file.
+ * Template `daily_report_live_link`: Utility, English, no header, a "Visit
+ * website" button whose URL ends in the link's key.
+ */
+export const LINK_REPORT: ReportKind = {
+  name: "Live report link",
+  purpose: LINK_REPORT_PURPOSE,
+  testPurpose: LINK_REPORT_TEST_PURPOSE,
+  template: () => WHATSAPP_TEMPLATES.linkReport(),
+  config: linkReportConfig,
+  build: async at => {
+    const registrations = await loadRegistrations();
+    const values = linkTemplateValues(registrations, at);
+    return { values, summary: `${values[1]} registrations, ${values[2]} people, link` };
+  },
+  buttonUrl: reportLinkKey,
+};
+
 export const REPORTS = [REGISTRATION_REPORT, YOUTH_REPORT];
+
+/** What the schedule sends at the day's hour, by `REPORT_LINK_MESSAGE`. */
+export function scheduledReports(mode = linkMessageMode()): ReportKind[] {
+  if (mode === "only") return [LINK_REPORT];
+  if (mode === "both") return [...REPORTS, LINK_REPORT];
+  return REPORTS;
+}
 
 // ---------------------------------------------------------------------------
 // Sending
@@ -598,11 +744,19 @@ export async function sendReport(
   at = new Date()
 ): Promise<{ report: BuiltReport; results: SendResult[] }> {
   const report = await kind.build(at);
-  const mediaId = await uploadWhatsAppMedia({
-    bytes: report.bytes,
-    filename: report.filename,
-    mimeType: XLSX_MIME,
-  });
+  // Uploaded once, the same media id to everyone. The link message has no file.
+  const document =
+    report.bytes && report.filename
+      ? {
+          id: await uploadWhatsAppMedia({
+            bytes: report.bytes,
+            filename: report.filename,
+            mimeType: XLSX_MIME,
+          }),
+          filename: report.filename,
+        }
+      : undefined;
+  const buttonUrl = kind.buttonUrl?.();
   const results: SendResult[] = [];
   for (const to of recipients) {
     try {
@@ -611,7 +765,8 @@ export async function sendReport(
         template: kind.template(),
         lang: "en",
         body: report.values,
-        document: { id: mediaId, filename: report.filename },
+        ...(document ? { document } : {}),
+        ...(buttonUrl !== undefined ? { buttonUrl } : {}),
         usage: { endpoint: purpose },
         category: "UTILITY",
       });
@@ -688,7 +843,7 @@ export function startDailyReportSchedule() {
   const enabled = setting ? setting === "on" : process.env.NODE_ENV === "production";
   if (!enabled) return;
 
-  const active = REPORTS.filter(kind => kind.config().recipients.length > 0);
+  const active = scheduledReports().filter(kind => kind.config().recipients.length > 0);
   if (active.length === 0) return;
   if (!isWhatsAppConfigured()) {
     console.warn(

@@ -11,6 +11,7 @@ import { accommodationRouter } from "./accommodationRoutes";
 import { vastraRouter } from "./vastraRoutes";
 import { coordinatorRouter } from "./coordinatorRoutes";
 import { webhookRouter } from "./webhookRoutes";
+import { liveReportRouter } from "./liveReportRoutes";
 
 export const router = express.Router();
 
@@ -40,3 +41,4 @@ router.use("/accommodation", accommodationRouter);
 router.use("/vastra", vastraRouter);
 router.use("/coordinator", coordinatorRouter);
 router.use("/webhooks", webhookRouter);
+router.use("/live-report", liveReportRouter);

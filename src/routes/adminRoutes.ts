@@ -8,6 +8,7 @@ import { assistantController } from "../controllers/assistantController";
 import { adminWhatsAppController } from "../controllers/adminWhatsAppController";
 import { adminBroadcastsController } from "../controllers/adminBroadcastsController";
 import { accessController } from "../controllers/accessController";
+import { liveReportController } from "../controllers/liveReportController";
 import { protect, requirePermission, requireSuperAdmin, requireTeam } from "../middlewares/authMiddleware";
 
 export const adminRouter = express.Router();
@@ -329,6 +330,23 @@ adminRouter.get("/whatsapp/messages", requirePermission("whatsapp.view"), adminW
  *         description: "`{ replies, total, page, pageSize }`"
  */
 adminRouter.get("/whatsapp/replies", requirePermission("whatsapp.view"), adminWhatsAppController.listReplies);
+
+/**
+ * @openapi
+ * /admin/report-link:
+ *   get:
+ *     summary: The live report's link, for the team to copy
+ *     description: >
+ *       The one link the daily WhatsApp message carries (lib/report-link.ts).
+ *       It shows every mandal, so it is behind `whatsapp.view`, which a
+ *       sanchalak can never hold (invariant 8). `message` is REPORT_LINK_MESSAGE:
+ *       off, both or only.
+ *     tags: [Admin]
+ *     responses:
+ *       200:
+ *         description: "`{ url, version, message }`"
+ */
+adminRouter.get("/report-link", requirePermission("whatsapp.view"), liveReportController.adminLink);
 
 /**
  * @openapi
