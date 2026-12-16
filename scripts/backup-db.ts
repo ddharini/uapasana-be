@@ -1,5 +1,5 @@
 /**
- * Takes a database backup to Cloudflare R2 now, then keeps only the newest three.
+ * Takes a database backup to Cloudflare R2 now, then keeps only the last three India days' worth.
  *
  *   pnpm backup:db             back up the database in DATABASE_URL
  *   pnpm backup:db --if-due    only if none was taken since the last backup time — what the server does
@@ -9,7 +9,7 @@
  * The server does this by itself at 6 am, 2 pm and 10 pm IST in production (src/lib/backup.ts). This is for
  * the first backup after setting the R2 keys, and for one just before a risky change.
  *
- * It deletes older backups to keep three, so run it against the database you mean: the host is
+ * It deletes backups older than that (always keeping nine), so run it against the database you mean: the host is
  * printed first, because DATABASE_URL in .env has pointed at other projects' databases before.
  */
 import "../src/env";

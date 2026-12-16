@@ -1,6 +1,7 @@
 /**
  * Backups delete things, so these pin what decides what goes: only this database's own
- * backups, only past the newest three, and only once the new one has uploaded. Plus the parts a
+ * backups, only from before the last three India days and past the newest nine, and only once
+ * the new one has uploaded. Plus the parts a
  * restore depends on — a tar header `tar` accepts, and the database read from DATABASE_URL.
  */
 import { gunzipSync } from "zlib";
@@ -63,6 +64,7 @@ vi.mock("mongodb", async importOriginal => {
 
 import {
   backupConfig,
+  backupDayIst,
   backupIfDue,
   backupKey,
   backupsToDelete,
@@ -107,18 +109,61 @@ describe("backupKey", () => {
 describe("ourBackups / backupsToDelete", () => {
   const key = (iso: string, db = "upasanadb") => ({ Key: backupKey("db-backups/", db, at(iso)) });
 
-  it("keeps the newest three and deletes the rest", () => {
-    const listed = [
-      key("2027-01-30T18:00:00Z"),
-      key("2027-01-29T06:00:00Z"),
-      key("2027-01-30T06:00:00Z"),
-      key("2027-01-28T18:00:00Z"),
-      key("2027-01-29T18:00:00Z"),
-    ];
-    expect(backupsToDelete(ourBackups(listed, "db-backups/", "upasanadb"))).toEqual([
-      "db-backups/upasanadb-2027-01-29T06-00-00Z.tar.gz",
-      "db-backups/upasanadb-2027-01-28T18-00-00Z.tar.gz",
+  /** Three a day at 6 am, 2 pm and 10 pm India time, for each `DD` of December 2026. */
+  const days = (...dd: string[]) =>
+    dd.flatMap(d => ["06", "14", "22"].map(h => key(`2026-12-${d}T${h}:00:00+05:30`)));
+  const toDelete = (listed: { Key: string }[]) =>
+    backupsToDelete(ourBackups(listed, "db-backups/", "upasanadb"));
+
+  it("on 16 Dec keeps every copy from the 14th, 15th and 16th, and deletes the 13th's", () => {
+    const listed = days("13", "14", "15", "16");
+    expect(toDelete(listed)).toEqual([
+      "db-backups/upasanadb-2026-12-13T16-30-00Z.tar.gz",
+      "db-backups/upasanadb-2026-12-13T08-30-00Z.tar.gz",
+      "db-backups/upasanadb-2026-12-13T00-30-00Z.tar.gz",
     ]);
+  });
+
+  it("on the 16th's first copies, lets go of the 13th only as far as nine are still kept", () => {
+    // 10 pm on the 15th: the 13th is still one of the three days.
+    expect(toDelete(days("13", "14", "15"))).toEqual([]);
+    // 6 am on the 16th: the 13th's 6 am goes; its 2 pm and 10 pm make up the nine.
+    const at6 = [...days("13", "14", "15"), key("2026-12-16T06:00:00+05:30")];
+    expect(toDelete(at6)).toEqual(["db-backups/upasanadb-2026-12-13T00-30-00Z.tar.gz"]);
+    // 2 pm on the 16th: its 2 pm goes too.
+    const at2 = [...at6, key("2026-12-16T14:00:00+05:30")];
+    expect(toDelete(at2)).toEqual([
+      "db-backups/upasanadb-2026-12-13T08-30-00Z.tar.gz",
+      "db-backups/upasanadb-2026-12-13T00-30-00Z.tar.gz",
+    ]);
+  });
+
+  it("counts India days, not UTC ones", () => {
+    // 2 am India time on the 14th is still the 13th in UTC.
+    expect(backupDayIst(key("2026-12-14T02:00:00+05:30").Key)).toBe("2026-12-14");
+    expect(backupDayIst(key("2026-12-13T23:59:00+05:30").Key)).toBe("2026-12-13");
+    const listed = [
+      ...days("14", "15", "16"),
+      key("2026-12-14T02:00:00+05:30"),
+      key("2026-12-13T23:59:00+05:30"),
+      key("2026-12-13T22:00:00+05:30"),
+    ];
+    expect(toDelete(listed)).toEqual([
+      "db-backups/upasanadb-2026-12-13T18-29-00Z.tar.gz",
+      "db-backups/upasanadb-2026-12-13T16-30-00Z.tar.gz",
+    ]);
+  });
+
+  it("keeps an extra manual copy on a kept day rather than pushing an older day out", () => {
+    const listed = [...days("13", "14", "15", "16"), key("2026-12-14T11:15:00+05:30")];
+    expect(toDelete(listed)).toHaveLength(3);
+    expect(toDelete(listed).every(k => k.includes("2026-12-13T"))).toBe(true);
+  });
+
+  it("never leaves fewer than nine, after the app was stopped for days", () => {
+    // Nothing from 14 to 18 Dec, then one copy on the 19th.
+    const listed = [...days("11", "12", "13"), key("2026-12-19T09:00:00+05:30")];
+    expect(toDelete(listed)).toEqual(["db-backups/upasanadb-2026-12-11T00-30-00Z.tar.gz"]);
   });
 
   it("never counts or deletes a file it did not write, or another database's backup", () => {
@@ -248,20 +293,21 @@ describe("runBackup", () => {
     LastModified: at(iso),
   });
 
-  it("uploads first, then trims to the newest three", async () => {
-    s3.objects = [
-      old("2026-01-29T06:00:00Z"),
-      old("2026-01-29T18:00:00Z"),
-      old("2026-01-30T06:00:00Z"),
-    ];
+  it("uploads first, then trims to the last three days", async () => {
+    // Ten copies, the oldest from a day long before the new one's, so this does not hang on
+    // the date the suite runs.
+    s3.objects = Array.from({ length: 10 }, (_, i) =>
+      old(`2026-01-${String(10 + i).padStart(2, "0")}T06:00:00Z`)
+    );
     const result = await runBackup(backupConfig()!);
     expect(s3.calls[0]).toMatch(/^put /);
-    expect(result.deleted).toEqual(["db-backups/upasanadb-2026-01-29T06-00-00Z.tar.gz"]);
-    expect(s3.objects.map(object => object.Key)).toEqual([
-      "db-backups/upasanadb-2026-01-29T18-00-00Z.tar.gz",
-      "db-backups/upasanadb-2026-01-30T06-00-00Z.tar.gz",
-      result.key,
+    // Eleven with the new one: the oldest two go, the newest nine stay.
+    expect(result.deleted).toEqual([
+      "db-backups/upasanadb-2026-01-11T06-00-00Z.tar.gz",
+      "db-backups/upasanadb-2026-01-10T06-00-00Z.tar.gz",
     ]);
+    expect(s3.objects).toHaveLength(9);
+    expect(s3.objects.map(object => object.Key)).toContain(result.key);
   });
 
   it("deletes nothing when the upload fails", async () => {

@@ -9,7 +9,7 @@ import {
 } from "@aws-sdk/client-s3";
 
 /**
- * Database backups to Cloudflare R2: a full copy three times a day, the newest three kept.
+ * Database backups to Cloudflare R2: a full copy three times a day, three days of them kept.
  *
  * **The archive is a mongodump directory, tarred and gzipped** — `<db>/<collection>.bson` and
  * `<db>/<collection>.metadata.json` — so the restore is the stock tool and nothing of ours:
@@ -41,12 +41,29 @@ import {
  * this replaced, two copies in a row landed 18 h 43 min apart (13–14 Dec 2026).
  */
 export const BACKUP_HOURS_IST = [6, 14, 22];
-/** A full day of them. */
-export const BACKUPS_KEPT = 3;
+
+/**
+ * Days of backups kept, counted in India calendar days: the newest backup's day and the two
+ * before it. On 16 Dec that is every copy from 14, 15 and 16 Dec — nine on a normal run — and the
+ * 13th's go once the first copy of the 16th has uploaded (owner's request, 2026-12-16).
+ *
+ * By day rather than by count, because "the newest nine" is three days only when nothing was
+ * missed: a manual `pnpm backup:db` or two would push the oldest day's copies out early.
+ */
+export const BACKUP_DAYS_KEPT = 3;
+/**
+ * And never fewer than this many, whatever their dates — whichever of the two keeps more. After
+ * the app has been stopped for a couple of days, the day rule alone would leave one fresh copy
+ * and delete everything from before the gap: the copies most worth having if the gap was a
+ * problem. On a normal run it only shows in the morning, when the oldest day's 2 pm and 10 pm
+ * stay until today's own 2 pm and 10 pm are up.
+ */
+export const BACKUPS_KEPT = BACKUP_HOURS_IST.length * BACKUP_DAYS_KEPT;
 
 /** India has no daylight saving: IST is always UTC+5:30. */
 const IST_OFFSET_MS = 330 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 /** How often the scheduler asks R2 whether one is due. Cheap: one LIST call. */
 const CHECK_EVERY_MS = 15 * 60 * 1000;
@@ -125,18 +142,46 @@ export function ourBackups<T extends { Key?: string }>(
     .sort((a, b) => (a.Key < b.Key ? 1 : a.Key > b.Key ? -1 : 0));
 }
 
-/** Every backup past the newest `keep`. */
-export function backupsToDelete(sortedNewestFirst: { Key: string }[], keep = BACKUPS_KEPT) {
-  return sortedNewestFirst.slice(keep).map(object => object.Key);
+/** The India calendar day a backup was taken, `2027-01-30`, read from its key's UTC stamp. */
+export function backupDayIst(key: string): string | null {
+  const match = /(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})Z\.tar\.gz$/.exec(key);
+  if (!match) return null;
+  const utc = Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}Z`);
+  return Number.isNaN(utc) ? null : new Date(utc + IST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * Every backup from before the oldest day kept that is not also among the newest `minimum`.
+ *
+ * The days are counted back from the newest backup, not from the clock: this runs straight after
+ * an upload, so the two are the same day, and anchoring on the backups means a wrong clock can
+ * never age out every copy at once.
+ */
+export function backupsToDelete(
+  sortedNewestFirst: { Key: string }[],
+  days = BACKUP_DAYS_KEPT,
+  minimum = BACKUPS_KEPT
+) {
+  const newestDay = sortedNewestFirst[0] && backupDayIst(sortedNewestFirst[0].Key);
+  if (!newestDay) return [];
+  const firstDayKept = new Date(Date.parse(`${newestDay}T00:00:00Z`) - (days - 1) * DAY_MS)
+    .toISOString()
+    .slice(0, 10);
+  return sortedNewestFirst
+    .slice(minimum)
+    .filter(object => {
+      const day = backupDayIst(object.Key);
+      return day !== null && day < firstDayKept;
+    })
+    .map(object => object.Key);
 }
 
 /** The most recent backup time at or before `now` — last night's 10 pm, before 6 am. */
 export function latestBackupTime(now: Date): Date {
-  const dayMs = 24 * HOUR_MS;
-  const midnightIst = Math.floor((now.getTime() + IST_OFFSET_MS) / dayMs) * dayMs - IST_OFFSET_MS;
+  const midnightIst = Math.floor((now.getTime() + IST_OFFSET_MS) / DAY_MS) * DAY_MS - IST_OFFSET_MS;
   const today = BACKUP_HOURS_IST.map(hour => midnightIst + hour * HOUR_MS);
   const passed = today.filter(time => time <= now.getTime());
-  return new Date(passed.at(-1) ?? today[today.length - 1] - dayMs);
+  return new Date(passed.at(-1) ?? today[today.length - 1] - DAY_MS);
 }
 
 /**
@@ -305,7 +350,7 @@ export interface BackupResult {
   deleted: string[];
 }
 
-/** Takes a backup now, uploads it, then trims to the newest three. */
+/** Takes a backup now, uploads it, then trims to the last three days' (`backupsToDelete`). */
 export async function runBackup(config: BackupConfig): Promise<BackupResult> {
   const { url, dbName } = databaseTarget();
   const startedAt = new Date();
@@ -324,7 +369,7 @@ export async function runBackup(config: BackupConfig): Promise<BackupResult> {
 
   // Listed after the upload, so the new one is counted among those kept. One at a time:
   // DeleteObjects needs a Content-MD5 the SDK no longer sends by default, and there are
-  // rarely more than one or two to remove.
+  // rarely more than three to remove — the first copy of a day retires a whole old day.
   const deleted = backupsToDelete(ourBackups(await listAll(config), config.prefix, dbName));
   for (const old of deleted) {
     await config.client.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: old }));
@@ -398,6 +443,6 @@ export function startBackupSchedule() {
   setInterval(check, CHECK_EVERY_MS).unref();
   console.log(
     `[Backup] Daily at ${BACKUP_HOURS_IST.map(hour => `${hour}:00`).join(", ")} IST to ` +
-      `r2://${config.bucket}/${config.prefix}, newest ${BACKUPS_KEPT} kept.`
+      `r2://${config.bucket}/${config.prefix}, ${BACKUP_DAYS_KEPT} days kept.`
   );
 }
