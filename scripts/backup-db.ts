@@ -1,5 +1,5 @@
 /**
- * Takes a database backup to Cloudflare R2 now, then keeps only the last three India days' worth.
+ * Takes a database backup to Cloudflare R2 now (each configured account), then keeps only the last three India days' worth.
  *
  *   pnpm backup:db             back up the database in DATABASE_URL
  *   pnpm backup:db --if-due    only if none was taken since the last backup time — what the server does
@@ -17,7 +17,7 @@ import "../src/env";
 import { mkdirSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
 import {
-  backupConfig,
+  backupConfigs,
   backupIfDue,
   backupKey,
   buildArchive,
@@ -46,8 +46,8 @@ async function main() {
     return saveLocally(resolve(process.argv[out + 1]));
   }
 
-  const config = backupConfig();
-  if (!config) {
+  const configs = backupConfigs();
+  if (!configs.length) {
     console.error("Set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET first.");
     process.exitCode = 1;
     return;
@@ -55,22 +55,32 @@ async function main() {
 
   const { host, dbName } = databaseTarget();
   console.log(`Database: ${dbName} on ${host}`);
-  console.log(`Saving to: r2://${config.bucket}/${config.prefix}`);
 
-  const result = process.argv.includes("--if-due")
-    ? await backupIfDue(config)
-    : await runBackup(config);
-  if (!result) {
-    console.log(
-      "Not due: there is already a backup since the last backup time (6 am, 2 pm, 10 pm IST)."
-    );
-    return;
+  // Each account on its own: one failing still lets the other save its copy.
+  for (const config of configs) {
+    console.log(`\n${config.label}: saving to r2://${config.bucket}/${config.prefix}`);
+    try {
+      const result = process.argv.includes("--if-due")
+        ? await backupIfDue(config)
+        : await runBackup(config);
+      if (!result) {
+        console.log(
+          "Not due: there is already a backup since the last backup time (6 am, 2 pm, 10 pm IST)."
+        );
+        continue;
+      }
+      console.log(
+        `Saved ${result.key}: ${(result.bytes / 1024).toFixed(0)} KB, ` +
+          `${result.documents} documents in ${result.collections} collections.`
+      );
+      console.log(
+        result.deleted.length ? `Removed ${result.deleted.join(", ")}.` : "Nothing removed."
+      );
+    } catch (error) {
+      console.error(`${config.label} failed:`, error);
+      process.exitCode = 1;
+    }
   }
-  console.log(
-    `Saved ${result.key}: ${(result.bytes / 1024).toFixed(0)} KB, ` +
-      `${result.documents} documents in ${result.collections} collections.`
-  );
-  console.log(result.deleted.length ? `Removed ${result.deleted.join(", ")}.` : "Nothing removed.");
 }
 
 main().catch(error => {

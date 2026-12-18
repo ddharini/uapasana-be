@@ -9,7 +9,8 @@ import {
 } from "@aws-sdk/client-s3";
 
 /**
- * Database backups to Cloudflare R2: a full copy three times a day, three days of them kept.
+ * Database backups to Cloudflare R2: a full copy three times a day, three days of them kept — in
+ * one Cloudflare account, or in two when the second is configured (`BACKUP_TARGETS`).
  *
  * **The archive is a mongodump directory, tarred and gzipped** — `<db>/<collection>.bson` and
  * `<db>/<collection>.metadata.json` — so the restore is the stock tool and nothing of ours:
@@ -71,6 +72,8 @@ const CHECK_EVERY_MS = 15 * 60 * 1000;
 const FIRST_CHECK_AFTER_MS = 60 * 1000;
 
 interface BackupConfig {
+  /** Which copy this is, for the logs: "R2" or "R2 (second account)". */
+  label: string;
   bucket: string;
   /** Folder inside the bucket, with its trailing slash. */
   prefix: string;
@@ -78,25 +81,41 @@ interface BackupConfig {
 }
 
 /**
- * Null when R2 is not configured — then backups are simply off, which is right for a laptop.
+ * The env names of each Cloudflare account backups go to. The second is a different Cloudflare
+ * account, not just another bucket (owner's request, 2026-12-18): if one account is locked,
+ * suspended or deleted, the other still holds every copy. Each is a complete, independent
+ * backup — its own archive, its own schedule check, its own three days kept — so a failure in
+ * one never stops or trims the other.
+ */
+const BACKUP_TARGETS = [
+  { label: "R2", env: "R2_" },
+  { label: "R2 (second account)", env: "R2_BACKUP2_" },
+] as const;
+
+/**
+ * Null when that account is not configured — then its backups are simply off, which is right for
+ * a laptop. `env` is the name prefix: `R2_` reads R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
+ * R2_SECRET_ACCESS_KEY, R2_BUCKET and R2_ENDPOINT; `R2_BACKUP2_` the same names with that prefix.
  *
  * Read at call time, not at import, like every other env read in this tree (src/env.ts).
  */
-export function backupConfig(): BackupConfig | null {
-  const accountId = process.env.R2_ACCOUNT_ID?.trim();
-  const accessKeyId = process.env.R2_ACCESS_KEY_ID?.trim();
-  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY?.trim();
-  const bucket = process.env.R2_BUCKET?.trim();
+export function backupConfig(env = "R2_", label = "R2"): BackupConfig | null {
+  const read = (name: string) => process.env[env + name]?.trim();
+  const accountId = read("ACCOUNT_ID");
+  const accessKeyId = read("ACCESS_KEY_ID");
+  const secretAccessKey = read("SECRET_ACCESS_KEY");
+  const bucket = read("BUCKET");
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket) return null;
 
   const rawPrefix = (process.env.BACKUP_PREFIX ?? "db-backups").trim().replace(/^\/+|\/+$/g, "");
   return {
+    label,
     bucket,
     prefix: rawPrefix ? `${rawPrefix}/` : "",
     client: new S3Client({
       region: "auto",
       // A bucket created in the EU jurisdiction lives at <id>.eu.r2.cloudflarestorage.com.
-      endpoint: process.env.R2_ENDPOINT?.trim() || `https://${accountId}.r2.cloudflarestorage.com`,
+      endpoint: read("ENDPOINT") || `https://${accountId}.r2.cloudflarestorage.com`,
       credentials: { accessKeyId, secretAccessKey },
       // SDK releases since early 2025 attach CRC checksums to every request by default, and
       // Cloudflare's own R2 guide says to turn that down to "when the operation needs one".
@@ -104,6 +123,13 @@ export function backupConfig(): BackupConfig | null {
       responseChecksumValidation: "WHEN_REQUIRED",
     }),
   };
+}
+
+/** Every account that is configured: the first, the second, both or neither. */
+export function backupConfigs(): BackupConfig[] {
+  return BACKUP_TARGETS.map(target => backupConfig(target.env, target.label)).filter(
+    (config): config is BackupConfig => config !== null
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -402,7 +428,7 @@ export async function backupIfDue(
 let running: Promise<unknown> | null = null;
 
 /**
- * Starts the 15-minute "is one due?" check inside the API process.
+ * Starts the 15-minute "is one due?" check inside the API process, for each configured account.
  *
  * In the API rather than the worker because the worker runs nowhere: Hostinger hosts one Node
  * app per repo, and `JobKind` is `never` (§2). On only in production, unless `BACKUP_SCHEDULE=on`
@@ -415,27 +441,33 @@ export function startBackupSchedule() {
   const enabled = setting ? setting === "on" : process.env.NODE_ENV === "production";
   if (!enabled) return;
 
-  const config = backupConfig();
-  if (!config) {
+  const configs = backupConfigs();
+  if (!configs.length) {
     console.warn("[Backup] R2 is not configured (R2_* env), so no database backups will be taken.");
     return;
   }
 
-  const check = () => {
-    if (running) return; // a slow upload still going when the next check comes round
-    running = backupIfDue(config)
+  // One account after the other, each caught on its own: the second account's copy is the one
+  // that matters most exactly when the first account is the thing that is failing.
+  const checkOne = (config: BackupConfig) =>
+    backupIfDue(config)
       .then(result => {
         if (result)
           console.log(
-            `[Backup] Saved ${result.key} (${(result.bytes / 1024).toFixed(0)} KB, ` +
+            `[Backup] ${config.label}: saved ${result.key} (${(result.bytes / 1024).toFixed(0)} KB, ` +
               `${result.documents} documents in ${result.collections} collections)` +
               (result.deleted.length ? `; removed ${result.deleted.join(", ")}` : "")
           );
       })
-      .catch(error => console.error("[Backup] Failed:", error))
-      .finally(() => {
-        running = null;
-      });
+      .catch(error => console.error(`[Backup] ${config.label} failed:`, error));
+
+  const check = () => {
+    if (running) return; // a slow upload still going when the next check comes round
+    running = (async () => {
+      for (const config of configs) await checkOne(config);
+    })().finally(() => {
+      running = null;
+    });
   };
 
   // unref: a pending check must never be what keeps a shutting-down process alive.
@@ -443,6 +475,9 @@ export function startBackupSchedule() {
   setInterval(check, CHECK_EVERY_MS).unref();
   console.log(
     `[Backup] Daily at ${BACKUP_HOURS_IST.map(hour => `${hour}:00`).join(", ")} IST to ` +
-      `r2://${config.bucket}/${config.prefix}, ${BACKUP_DAYS_KEPT} days kept.`
+      configs
+        .map(config => `${config.label} r2://${config.bucket}/${config.prefix}`)
+        .join(" and ") +
+      `, ${BACKUP_DAYS_KEPT} days kept in each.`
   );
 }

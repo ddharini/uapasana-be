@@ -64,6 +64,7 @@ vi.mock("mongodb", async importOriginal => {
 
 import {
   backupConfig,
+  backupConfigs,
   backupDayIst,
   backupIfDue,
   backupKey,
@@ -333,5 +334,32 @@ describe("backupConfig", () => {
   it("normalises the folder to one trailing slash", () => {
     vi.stubEnv("BACKUP_PREFIX", "/backups/prod/");
     expect(backupConfig()!.prefix).toBe("backups/prod/");
+  });
+});
+
+describe("backupConfigs (second account)", () => {
+  it("is only the first account until all four R2_BACKUP2_ values are set", () => {
+    vi.stubEnv("R2_BACKUP2_ACCOUNT_ID", "acct2");
+    vi.stubEnv("R2_BACKUP2_ACCESS_KEY_ID", "id2");
+    vi.stubEnv("R2_BACKUP2_SECRET_ACCESS_KEY", "secret2");
+    expect(backupConfigs().map(config => config.bucket)).toEqual(["upasana"]);
+  });
+  it("adds the second account's bucket when it is configured", () => {
+    vi.stubEnv("R2_BACKUP2_ACCOUNT_ID", "acct2");
+    vi.stubEnv("R2_BACKUP2_ACCESS_KEY_ID", "id2");
+    vi.stubEnv("R2_BACKUP2_SECRET_ACCESS_KEY", "secret2");
+    vi.stubEnv("R2_BACKUP2_BUCKET", "registration-backups");
+    expect(backupConfigs().map(config => config.bucket)).toEqual([
+      "upasana",
+      "registration-backups",
+    ]);
+  });
+  it("can be the second account alone", () => {
+    vi.stubEnv("R2_BUCKET", "");
+    vi.stubEnv("R2_BACKUP2_ACCOUNT_ID", "acct2");
+    vi.stubEnv("R2_BACKUP2_ACCESS_KEY_ID", "id2");
+    vi.stubEnv("R2_BACKUP2_SECRET_ACCESS_KEY", "secret2");
+    vi.stubEnv("R2_BACKUP2_BUCKET", "registration-backups");
+    expect(backupConfigs().map(config => config.label)).toEqual(["R2 (second account)"]);
   });
 });
