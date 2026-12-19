@@ -101,6 +101,7 @@ export const OVERSEAS_MANDALS: readonly string[] = [
   "Dubai",
   "France",
   "Kenya",
+  "Philippines",
 ];
 
 export const MANDALS = [
@@ -150,6 +151,7 @@ export const MANDALS = [
   "Dubai",
   "France",
   "Kenya",
+  "Philippines",
 ] as const;
 
 export const NO_MANDAL = "Not in a mandal";
