@@ -1,7 +1,7 @@
 /**
  * Adds the confirmed guest houses and hotels from the accommodation sheet
- * ("20261011_Dashabdi Mahapatv_Accommodation.xlsx"). The sheet's "Identified
- * as stand by" places are left out.
+ * ("hotels - latest data.xlsx", the "Accommodation Costs" tab, as of
+ * 2026-12-22). The sheet's "Identified as stand by" places are left out.
  *
  *   pnpm seed:accommodation    adds the places not already there (by name),
  *                              and brings the ones that are up to the sheet
@@ -13,7 +13,10 @@
  * someone says which are on the ground floor.
  * A place already in the database keeps every room it has (mandal stays and
  * allotments point at them); only the missing rooms are added after them, and
- * its map link is set from the sheet.
+ * its map link is set from the sheet. The exception is a place whose rooms are
+ * still the made-up ones and whose totals the sheet has since changed: its
+ * rooms are remade to the new totals, unless a mandal stay or allotment already
+ * uses it, in which case it is left alone and the script says so.
  * Admins correct them from the place's Edit screen once the places send
  * their real room lists.
  */
@@ -32,32 +35,35 @@ type Seed = {
   mapUrl: string;
   rooms: number;
   beds: number;
+  /** A dormitory: every room is "general" (anyone, beds only), not gents/ladies/family. */
+  dorm?: boolean;
   /** Kept in the place's notes. */
   remark?: string;
 };
 
 const PLACES: Seed[] = [
-  { name: "Guj University Guest House", kind: "guest_house", address: "University Campus, Navrangpura", area: "Navrangpura", mapUrl: "https://maps.app.goo.gl/aezxTgHpgMzWwtor8", rooms: 40, beds: 120 },
-  { name: "Sahkar Bhavan", kind: "guest_house", address: "Ankur Char Rasta, Naranpura", area: "Naranpura", mapUrl: "https://maps.app.goo.gl/Qcp1Ub8npT6TAmFs9", rooms: 12, beds: 60 },
+  { name: "Guj University Guest House", kind: "guest_house", address: "University Campus, Navrangpura", area: "Navrangpura", mapUrl: "https://maps.app.goo.gl/aezxTgHpgMzWwtor8", rooms: 40, beds: 160 },
+  { name: "Sahakar Bhavan", formerNames: ["Sahkar Bhavan"], kind: "guest_house", address: "Ankur Char Rasta, Naranpura", area: "Naranpura", mapUrl: "https://maps.app.goo.gl/Qcp1Ub8npT6TAmFs9", rooms: 12, beds: 60 },
   { name: "Swaminarayan Gurukul - Memnagar", formerNames: ["Gurukul – Memnagar"], kind: "guest_house", address: "Memnagar", area: "Memnagar", mapUrl: "https://maps.app.goo.gl/jx7Ke1Mgae3M6Jsu6", rooms: 40, beds: 100 },
   { name: "Hotel Page One (NRI)", kind: "hotel", address: "Sandesh Press Road, Lad Society", area: "Lad Society", mapUrl: "https://maps.app.goo.gl/XCHke1jhesDxLcKU9", rooms: 15, beds: 30 },
   { name: "Hotel Treat-O-Tel (NRI)", kind: "hotel", address: "Sterling Hospital Lane, Memnagar", area: "Memnagar", mapUrl: "https://maps.app.goo.gl/VreoQrubWdCA6y426", rooms: 30, beds: 75 },
-  { name: "Hotel S N Blu", kind: "hotel", address: "Near SAL Hospital, Thaltej", area: "Thaltej", mapUrl: "https://maps.app.goo.gl/pA8yqiMdYuK6LUMJ7", rooms: 20, beds: 50 },
+  { name: "Hotel S N Blu", kind: "hotel", address: "Near SAL Hospital, Thaltej", area: "Thaltej", mapUrl: "https://maps.app.goo.gl/pA8yqiMdYuK6LUMJ7", rooms: 25, beds: 70 },
   { name: "Hotel Pragati Grand", kind: "hotel", address: "Near Zydus Hospital, Thaltej", area: "S G Highway", mapUrl: "https://maps.app.goo.gl/jhihZWwom7oLirLX7", rooms: 40, beds: 100, remark: "Booked for 30/01 – 31/01 only." },
   { name: "Hotel Maruti", kind: "hotel", address: "Madalpur, Paldi", area: "Paldi", mapUrl: "https://maps.app.goo.gl/5f7HABNqtYYEX9PSA", rooms: 25, beds: 75, remark: "Available 30/01 – 01/02 only (nights of 30 and 31 Jan; not the night of 29 Jan)." },
-  { name: "Hotel Vise President", kind: "hotel", address: "Madalpur, Paldi", area: "Paldi", mapUrl: "https://maps.app.goo.gl/22EtoMJf6MEL1Hxx5", rooms: 25, beds: 75, remark: "Booked for 28/01 – 31/01 only." },
+  { name: "Hotel Vice President", formerNames: ["Hotel Vise President"], kind: "hotel", address: "Times of India, Ashram Road", area: "Navrangpura", mapUrl: "https://maps.app.goo.gl/Cbo9igSJYDzD1ofP9", rooms: 25, beds: 60 },
   { name: "Hotel Shital Inn", kind: "hotel", address: "Vastrapur Fountain, Vastrapur", area: "Vastrapur", mapUrl: "https://maps.app.goo.gl/6FPPBoART3Emrpva7", rooms: 25, beds: 50 },
   { name: "Hotel Pragati PG", kind: "hotel", address: "Hindu Colony", area: "Navrangpura", mapUrl: "https://maps.app.goo.gl/e7s2gBjiTTqed4ZQ8", rooms: 15, beds: 45 },
+  { name: "Trinandir Utara Vyavastha - DORM", kind: "hotel", address: "Adalaj", area: "Adalaj", mapUrl: "https://maps.app.goo.gl/ZAxk85rvRUbDzNMbA", rooms: 22, beds: 152, dorm: true },
 ];
 
 /** `count` rooms holding `beds` between them, the bigger rooms first, numbered from `first`. */
-function rooms(count: number, beds: number, first = 1) {
+function rooms(count: number, beds: number, first = 1, dorm = false) {
   const base = Math.floor(beds / count);
   const bigger = beds % count;
   const family = Math.round(count * 0.4);
   const gents = Math.round((count - family) / 2);
-  const kind = (index: number): "family" | "gents" | "ladies" =>
-    index < family ? "family" : index < family + gents ? "gents" : "ladies";
+  const kind = (index: number): "family" | "gents" | "ladies" | "general" =>
+    dorm ? "general" : index < family ? "family" : index < family + gents ? "gents" : "ladies";
   return Array.from({ length: count }, (_, index) => ({
     label: String(first + index),
     beds: base + (index < bigger ? 1 : 0),
@@ -73,8 +79,9 @@ const placeholderNote = (seed: Seed) =>
     .join(" ");
 
 async function main() {
-  const target = new URL((process.env.DATABASE_URL ?? "").replace(/^mongodb(\+srv)?:/, "http:"));
-  console.log(`Writing to ${target.host}${target.pathname}`);
+  // Atlas's multi-host form (mongodb://a,b,c/db) is not a valid URL, so take the host list by hand.
+  const target = (process.env.DATABASE_URL ?? "").match(/@([^/]+)\/([^?]+)/);
+  console.log(`Writing to ${target?.[1].split(",")[0] ?? "(no DATABASE_URL)"}, db ${target?.[2] ?? "?"}`);
 
   const last = await prisma.accommodationPlace.findFirst({ orderBy: { sortOrder: "desc" } });
   let order = last?.sortOrder ?? 0;
@@ -94,7 +101,7 @@ async function main() {
           mapUrl: seed.mapUrl,
           notes: placeholderNote(seed),
           sortOrder: ++order,
-          rooms: withRoomIds(rooms(seed.rooms, seed.beds)),
+          rooms: withRoomIds(rooms(seed.rooms, seed.beds, 1, seed.dorm)),
         },
       });
       console.log(`${seed.name}: added, ${seed.rooms} rooms, ${seed.beds} beds.`);
@@ -102,13 +109,47 @@ async function main() {
     }
 
     const haveBeds = existing.rooms.reduce((sum, room) => sum + room.beds, 0);
+    // The notes start with the place's own remark, when it has one, so look for the placeholder sentence anywhere.
+    const placeholder = !existing.notes || existing.notes.includes("Rooms are placeholders");
+
+    // The sheet changed a placeholder place's totals. Its rooms are still made
+    // up, so they can be remade to the new totals — but only while no mandal
+    // stay or allotment points at them, since those keep room ids.
+    if (placeholder && (existing.rooms.length !== seed.rooms || haveBeds !== seed.beds)) {
+      const inUse =
+        (await prisma.mandalStay.count({ where: { placeId: existing.id } })) +
+        (await prisma.roomAllotment.count({ where: { placeId: existing.id } }));
+      if (!inUse) {
+        await prisma.accommodationPlace.update({
+          where: { id: existing.id },
+          data: {
+            name: seed.name,
+            kind: seed.kind,
+            address: seed.address,
+            area: seed.area,
+            mapUrl: seed.mapUrl,
+            notes: placeholderNote(seed),
+            rooms: withRoomIds(rooms(seed.rooms, seed.beds, 1, seed.dorm)),
+            version: { increment: 1 },
+          },
+        });
+        console.log(
+          `${seed.name}: remade its placeholder rooms to ${seed.rooms} rooms, ${seed.beds} beds (was ${existing.rooms.length} rooms, ${haveBeds} beds).`
+        );
+        continue;
+      }
+      console.log(
+        `${seed.name}: NOT changed — its rooms are in use by a mandal stay or allotment; change its rooms from the place's Edit screen.`
+      );
+      continue;
+    }
+
     const missingRooms = Math.max(0, seed.rooms - existing.rooms.length);
     const missingBeds = Math.max(missingRooms, seed.beds - haveBeds);
     const labels = new Set(existing.rooms.map((room) => room.label.toLowerCase()));
     let first = existing.rooms.length + 1;
     while (Array.from({ length: missingRooms }, (_, i) => String(first + i)).some((label) => labels.has(label))) first++;
     const added = missingRooms ? withRoomIds(rooms(missingRooms, missingBeds, first), existing.rooms.map((room) => room.id)) : [];
-    const placeholder = !existing.notes || existing.notes.startsWith("Rooms are placeholders");
 
     await prisma.accommodationPlace.update({
       where: { id: existing.id },
