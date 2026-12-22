@@ -383,14 +383,14 @@ describe("the sheet model behind both the file and the live page", () => {
     expect(sheets.map(s => s.name)).toEqual(["Devotees by mandal", "Mandal totals", "Surat", "Baroda"]);
     const grouped = sheets[0]!;
     expect(grouped.rows.map(r => r.kind)).toEqual([
-      "title", "note",
-      "blank", "band", "header", "data", "data",
-      "blank", "band", "header", "data",
+      "title",
+      "band", "header", "data", "data",
+      "band", "header", "data",
     ]);
-    expect(grouped.rows[3]).toEqual({ kind: "band", cells: ["Surat — 2 devotees"], span: true });
+    expect(grouped.rows[1]).toEqual({ kind: "band", cells: ["Surat — 2 devotees"], span: true });
     expect(sheets[2]!.frozenRows).toBe(1);
     // An empty cell is null, never "" — the page and the file both read it as empty.
-    expect(grouped.rows[5]!.cells).not.toContain("");
+    expect(grouped.rows[4]!.cells).not.toContain("");
     const totals = sheets[1]!.rows.at(-1)!;
     expect(totals).toEqual({ kind: "total", cells: ["Total", 3, 3] });
   });

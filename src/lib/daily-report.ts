@@ -185,7 +185,7 @@ export function formatIst(at: Date) {
 // The report
 // ---------------------------------------------------------------------------
 
-type ReportRegistration = Pick<
+export type ReportRegistration = Pick<
   Registration,
   | "code"
   | "sequence"
@@ -198,6 +198,9 @@ type ReportRegistration = Pick<
   | "status"
   | "contactMobile"
   | "createdAt"
+  | "arrival"
+  | "departure"
+  | "travel"
 >;
 type ReportMember = ReportRegistration["members"][number];
 
@@ -415,11 +418,8 @@ interface WorkbookLayout {
   columns: Column[];
   /** Line 1 of "Devotees by mandal", given how many people are in it. */
   title: (count: number) => string;
-  /** Line 2 of "Devotees by mandal", given the day ("21 Nov 2026"). */
-  note: (asOf: string) => string;
-  /** Lines 1 and 2 of "Mandal totals". */
+  /** Line 1 of "Mandal totals". */
   totalsTitle: string;
-  totalsNote: (asOf: string) => string;
   /** The registration export counts registrations too; the Youth Convention one only people. */
   countRegistrations: boolean;
   totalLabel: string;
@@ -428,11 +428,7 @@ interface WorkbookLayout {
 const REGISTRATIONS_LAYOUT: WorkbookLayout = {
   columns: ALL_COLUMNS,
   title: n => `${EVENT_NAME} — all registered devotees: ${n}`,
-  note: asOf =>
-    `Every registration (cancelled and dummy ones left out), grouped by mandal. From the live registration database on ${asOf}.`,
   totalsTitle: `${EVENT_NAME} — all registered devotees`,
-  totalsNote: asOf =>
-    `Every registration (cancelled and dummy ones left out). From the live registration database on ${asOf}.`,
   countRegistrations: true,
   totalLabel: "Total devotees",
 };
@@ -440,9 +436,7 @@ const REGISTRATIONS_LAYOUT: WorkbookLayout = {
 const YOUTH_LAYOUT: WorkbookLayout = {
   columns: YOUTH_COLUMNS,
   title: n => `Youth Convention — devotees attending: ${n}`,
-  note: asOf => `Grouped by mandal. From the live registration database on ${asOf}.`,
   totalsTitle: "Youth Convention — devotees attending",
-  totalsNote: asOf => `From the live registration database on ${asOf}.`,
   countRegistrations: false,
   totalLabel: "Total devotees attending",
 };
@@ -468,6 +462,15 @@ export interface SheetRow {
   cells: (string | number | null)[];
   /** The first cell spans the whole table: the titles and mandal bands of "Devotees by mandal". */
   span?: true;
+  /** A band that folds on the live page: its data rows down to the next band or blank row. Excel has no fold here. */
+  collapsible?: true;
+  /**
+   * Cells merged across rows or columns, by column index: a family's shared
+   * columns run down its rows, a header runs across its group. The cells
+   * a merge covers are left null. Excel draws the merge; the live page shows
+   * the value in the first cell.
+   */
+  merges?: Record<number, { rows?: number; cols?: number; edge?: true }>;
 }
 
 export interface ReportSheet {
@@ -490,6 +493,12 @@ const ROW_STYLE: Record<SheetRowKind, Record<string, unknown>> = {
   total: { fontWeight: "bold" },
 };
 
+/** How many rows from the top reach the first column headings: the rows frozen on a sheet. */
+const headerEnd = (rows: SheetRow[]) => {
+  const at = rows.findIndex(row => row.kind === "header");
+  return at < 0 ? 0 : at + 1;
+};
+
 /** The three kinds of sheet, for the people given, in the layout given. */
 function sheets(everyone: DevoteeRow[], layout: WorkbookLayout, at: Date): ReportSheet[] {
   const { columns } = layout;
@@ -499,7 +508,6 @@ function sheets(everyone: DevoteeRow[], layout: WorkbookLayout, at: Date): Repor
     kind: "data",
     cells: columns.map(([, key]) => (row[key] === "" ? null : row[key])),
   });
-  const asOf = longDay(istClock(at).date);
 
   // By mandal, biggest first; Sr starts again at 1 in each.
   const byMandal = new Map<string, DevoteeRow[]>();
@@ -508,12 +516,9 @@ function sheets(everyone: DevoteeRow[], layout: WorkbookLayout, at: Date): Repor
     .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
     .map(([mandal, rows]) => [mandal, rows.map((row, i) => ({ ...row, sr: i + 1 }))] as const);
 
-  const grouped: SheetRow[] = [
-    { kind: "title", cells: [layout.title(everyone.length)], span: true },
-    { kind: "note", cells: [layout.note(asOf)], span: true },
-  ];
+  // No description or spacer rows: the title, then each mandal's band and headings.
+  const grouped: SheetRow[] = [{ kind: "title", cells: [layout.title(everyone.length)], span: true }];
   for (const [mandal, rows] of groups) {
-    grouped.push({ kind: "blank", cells: [] });
     grouped.push({
       kind: "band",
       cells: [`${mandal} — ${rows.length} ${rows.length === 1 ? "devotee" : "devotees"}`],
@@ -529,13 +534,10 @@ function sheets(everyone: DevoteeRow[], layout: WorkbookLayout, at: Date): Repor
     layout.countRegistrations ? [registrationsIn(rows), rows.length] : [rows.length];
   const totals: SheetRow[] = [
     { kind: "title", cells: [layout.totalsTitle] },
-    { kind: "note", cells: [layout.totalsNote(asOf)] },
-    { kind: "blank", cells: [] },
     ...(layout.countRegistrations
       ? [{ kind: "total" as const, cells: ["Total registrations", registrationsIn(everyone)] }]
       : []),
     { kind: "total", cells: [layout.totalLabel, everyone.length] },
-    { kind: "blank", cells: [] },
     {
       kind: "header",
       cells: ["Mandal", ...(layout.countRegistrations ? ["Registrations"] : []), "Devotees"],
@@ -545,12 +547,14 @@ function sheets(everyone: DevoteeRow[], layout: WorkbookLayout, at: Date): Repor
   ];
 
   return [
-    { name: "Devotees by mandal", widths, rows: grouped, frozenRows: 0 },
+    // The title, the note and the first mandal's column headings stay in view. The headings are the same
+    // under every mandal, so the first set is the one kept.
+    { name: "Devotees by mandal", widths, rows: grouped, frozenRows: headerEnd(grouped) },
     {
       name: "Mandal totals",
       widths: layout.countRegistrations ? [40, 14, 10] : [40, 10],
       rows: totals,
-      frozenRows: 0,
+      frozenRows: headerEnd(totals),
     },
     ...groups.map(([mandal, rows]) => ({
       name: sheetName(mandal),
@@ -574,11 +578,21 @@ function excelRows(sheet: ReportSheet): Row[] {
         : { value, type: String, ...style };
     });
     if (row.span && cells[0]) cells[0] = { ...cells[0], columnSpan: width } as Row[number];
+    for (const [key, merge] of Object.entries(row.merges ?? {})) {
+      const i = Number(key);
+      const cell = cells[i];
+      if (!cell) continue;
+      cells[i] = {
+        ...cell,
+        ...(merge.rows && merge.rows > 1 ? { rowSpan: merge.rows } : {}),
+        ...(merge.cols && merge.cols > 1 ? { columnSpan: merge.cols } : {}),
+      } as Row[number];
+    }
     return cells;
   });
 }
 
-async function workbook(model: ReportSheet[]): Promise<Buffer> {
+export async function workbook(model: ReportSheet[]): Promise<Buffer> {
   return writeXlsxFile(
     model.map(sheet => ({
       sheet: sheet.name,
@@ -621,6 +635,9 @@ export const loadRegistrations = () =>
       status: true,
       contactMobile: true,
       createdAt: true,
+      arrival: true,
+      departure: true,
+      travel: true,
     },
   });
 
