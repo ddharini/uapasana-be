@@ -49,3 +49,13 @@ export function reportLinkUrl() {
   const base = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "");
   return `${base}/live-report/${reportLinkKey()}`;
 }
+
+/**
+ * The whole link as the team's WhatsApp message carries it: always the public
+ * address, whatever FRONTEND_URL says on this machine (a laptop's is localhost).
+ * `REPORT_LINK_BASE` overrides it.
+ */
+export function publicReportLinkUrl() {
+  const base = (process.env.REPORT_LINK_BASE || "https://registration.anoopam.org").replace(/\/+$/, "");
+  return `${base}/live-report/${reportLinkKey()}`;
+}

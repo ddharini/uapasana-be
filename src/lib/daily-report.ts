@@ -4,7 +4,7 @@ import writeXlsxFile, { type Row } from "write-excel-file/node";
 import { prisma } from "../utils/db";
 import { EVENT_NAME } from "./event";
 import { accommodationStats } from "./accommodation-report";
-import { reportLinkKey } from "./report-link";
+import { publicReportLinkUrl, reportLinkKey } from "./report-link";
 import {
   WHATSAPP_TEMPLATES,
   WhatsAppSendError,
@@ -329,7 +329,7 @@ export function newSince(all: ReportRegistration[], since: Date) {
 }
 
 /**
- * The link template's {{1}}…{{10}}, as the team reads them: when; registrations,
+ * The link template's {{1}}…{{11}}, as the team reads them (the last is the full link): when; registrations,
  * people, and what is new since yesterday's message ("32 people in 16
  * registrations"); then the Youth Convention report's devotees attending and
  * what is new; then the accommodation report's need for a bed and public
@@ -362,6 +362,7 @@ export function linkTemplateValues(
     plural(newBeds.needBed, "person", "people"),
     String(beds.publicTransport),
     plural(newBeds.publicTransport, "person", "people"),
+    publicReportLinkUrl(),
   ];
 }
 
@@ -776,8 +777,6 @@ export interface ReportKind {
   template: () => string;
   config: () => DailyReportConfig;
   build: (at: Date) => Promise<BuiltReport>;
-  /** The suffix of the template's "Visit website" button, for a template that has one. */
-  buttonUrl?: () => string;
 }
 
 export const REGISTRATION_REPORT: ReportKind = {
@@ -817,9 +816,9 @@ export const YOUTH_REPORT: ReportKind = {
 
 /**
  * The live link (lib/report-link.ts) with the day's numbers and what changed
- * since yesterday's message, instead of a file. Template `daily_report_changes_link`
- * (WA_TEMPLATE_LINK_REPORT): Utility, English, no header, ten values, a "Visit
- * website" button whose URL ends in the link's key.
+ * since yesterday's message, instead of a file. Template `daily_report_changes_link_3`
+ * (WA_TEMPLATE_LINK_REPORT): Utility, English, no header, no button; eleven
+ * values, the last being the full link as text in the body.
  */
 export const LINK_REPORT: ReportKind = {
   name: "Live report link",
@@ -837,7 +836,6 @@ export const LINK_REPORT: ReportKind = {
       snapshot: { day, counts: countsOf(registrations) },
     };
   },
-  buttonUrl: reportLinkKey,
 };
 
 export const REPORTS = [REGISTRATION_REPORT, YOUTH_REPORT];
@@ -883,7 +881,6 @@ export async function sendReport(
           filename: report.filename,
         }
       : undefined;
-  const buttonUrl = kind.buttonUrl?.();
   const results: SendResult[] = [];
   for (const to of recipients) {
     try {
@@ -893,7 +890,6 @@ export async function sendReport(
         lang: "en",
         body: report.values,
         ...(document ? { document } : {}),
-        ...(buttonUrl !== undefined ? { buttonUrl } : {}),
         usage: { endpoint: purpose },
         category: "UTILITY",
       });

@@ -77,11 +77,10 @@ export const WHATSAPP_TEMPLATES = {
   youthReport: () =>
     process.env.WA_TEMPLATE_YC_REPORT || "daily_youth_convention_registrations_report",
   /**
-   * No header; {{1}} when, {{2}} registrations, {{3}} people, {{4}} new in 24 h, {{5}} the
-   * mandals that grew most, {{6}} Youth Convention attending, {{7}} of them new; a "Visit
-   * website" button whose URL ends in the live report's key. Utility, English.
+   * No header, no button; {{1}}…{{11}} as lib/daily-report.ts's linkTemplateValues, {{11}} the
+   * full live report link as text. Utility, English.
    */
-  linkReport: () => process.env.WA_TEMPLATE_LINK_REPORT || "daily_report_changes_link",
+  linkReport: () => process.env.WA_TEMPLATE_LINK_REPORT || "daily_report_changes_link_3",
   /** {{1}} contact's name, {{2}} event, {{3}} where everyone stays, on one line. Paused feature. */
   stayDetails: () => process.env.WA_TEMPLATE_ROOM_DETAILS || "room_details",
 };

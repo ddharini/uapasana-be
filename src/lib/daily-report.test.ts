@@ -427,7 +427,7 @@ describe("the live link message", () => {
 
   const fresh = [registration({ createdAt: new Date("2026-11-21T08:00:00Z") })];
 
-  it("gives ten values, none with a newline; with no earlier message, new counts the last 24 hours", () => {
+  it("gives eleven values, the last the full link, none with a newline; with no earlier message, new counts the last 24 hours", () => {
     const values = linkTemplateValues(fresh, at);
     expect(values).toEqual([
       "21 Nov 2026, 4:00 pm",
@@ -440,6 +440,7 @@ describe("the live link message", () => {
       "1 person",
       "1",
       "1 person",
+      `https://registration.anoopam.org/live-report/${reportLinkKey()}`,
     ]);
     for (const value of values) expect(value).not.toMatch(/\n/);
   });
@@ -468,6 +469,7 @@ describe("the live link message", () => {
       "1 person",
       "2",
       "1 person",
+      `https://registration.anoopam.org/live-report/${reportLinkKey()}`,
     ]);
   });
 
@@ -508,12 +510,13 @@ describe("the live link message", () => {
     const sent = wa.sendWhatsAppTemplate.mock.calls[0][0];
     expect(sent).toMatchObject({
       to: "919811111111",
-      template: "daily_report_changes_link",
-      buttonUrl: reportLinkKey(),
+      template: "daily_report_changes_link_3",
       usage: { endpoint: LINK_REPORT_PURPOSE },
     });
+    expect(sent).not.toHaveProperty("buttonUrl");
     expect(sent.document).toBeUndefined();
-    expect(sent.body).toHaveLength(10);
+    expect(sent.body).toHaveLength(11);
+    expect(sent.body[10]).toBe(`https://registration.anoopam.org/live-report/${reportLinkKey()}`);
 
     expect(db.dailyReportSnapshot.upsert).toHaveBeenCalledWith(
       expect.objectContaining({ where: { day: "2026-11-24" } })
