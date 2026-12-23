@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   registration: { findMany: vi.fn() },
   whatsAppMessage: { findMany: vi.fn() },
+  dailyReportSnapshot: { findFirst: vi.fn(), upsert: vi.fn() },
 }));
 vi.mock("../utils/db", () => ({ prisma: db }));
 
@@ -25,10 +26,12 @@ import {
   DAILY_REPORT_PURPOSE,
   LINK_REPORT,
   LINK_REPORT_PURPOSE,
+  LINK_REPORT_TEST_PURPOSE,
   REGISTRATION_REPORT,
   YOUTH_REPORT,
   linkMessageMode,
   linkReportConfig,
+  countsOf,
   linkTemplateValues,
   mandalMovers,
   reportSheets,
@@ -422,22 +425,60 @@ describe("the live link message", () => {
     vi.clearAllMocks();
   });
 
-  it("gives seven values, none with a newline", () => {
-    const values = linkTemplateValues(
-      [registration({ createdAt: new Date("2026-11-21T08:00:00Z") })],
-      at
-    );
+  const fresh = [registration({ createdAt: new Date("2026-11-21T08:00:00Z") })];
+
+  it("gives ten values, none with a newline; with no earlier message, new counts the last 24 hours", () => {
+    const values = linkTemplateValues(fresh, at);
     expect(values).toEqual([
       "21 Nov 2026, 4:00 pm",
       "1",
       "1",
       "1 person in 1 registration",
-      "Surat +1",
       "1",
       "1 devotee",
+      "1",
+      "1 person",
+      "1",
+      "1 person",
     ]);
     for (const value of values) expect(value).not.toMatch(/\n/);
   });
+
+  it("counts new since yesterday's message, not everyone who was already registered", () => {
+    const yesterday = {
+      at: new Date("2026-11-20T10:30:00Z"),
+      registrations: 0,
+      people: 0,
+      cancelled: 0,
+      youthAttending: 0,
+    };
+    const today = [
+      ...fresh,
+      registration({ createdAt: new Date("2026-11-10T00:00:00Z") }),
+      registration({ status: "cancelled", createdAt: new Date("2026-11-10T00:00:00Z") }),
+    ];
+    expect(linkTemplateValues(today, at, yesterday)).toEqual([
+      "21 Nov 2026, 4:00 pm",
+      "2",
+      "2",
+      "1 person in 1 registration",
+      "2",
+      "1 devotee",
+      "2",
+      "1 person",
+      "2",
+      "1 person",
+    ]);
+  });
+
+  it("counts cancelled registrations apart, and the Youth Convention only among the active", () => {
+    const all = [
+      registration({ members: [person(), person({ attendsYouthConvention: false })] }),
+      registration({ status: "cancelled" }),
+    ];
+    expect(countsOf(all)).toEqual({ registrations: 1, people: 2, cancelled: 1, youthAttending: 1 });
+  });
+
 
   it("goes once to everyone on either report's list", () => {
     process.env.DAILY_REPORT_TO = "+919811111111, +919822222222";
@@ -467,11 +508,27 @@ describe("the live link message", () => {
     const sent = wa.sendWhatsAppTemplate.mock.calls[0][0];
     expect(sent).toMatchObject({
       to: "919811111111",
-      template: "daily_report_live_link",
+      template: "daily_report_changes_link",
       buttonUrl: reportLinkKey(),
       usage: { endpoint: LINK_REPORT_PURPOSE },
     });
     expect(sent.document).toBeUndefined();
-    expect(sent.body).toHaveLength(7);
+    expect(sent.body).toHaveLength(10);
+
+    expect(db.dailyReportSnapshot.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { day: "2026-11-24" } })
+    );
+  });
+
+  it("a test send keeps no figures, so tomorrow compares with the 4 pm message", async () => {
+    process.env.DAILY_REPORT_TO = "+919811111111";
+    db.registration.findMany.mockResolvedValue([registration()]);
+    wa.sendWhatsAppTemplate.mockResolvedValue({ waMessageId: "wamid.test" });
+    const { sendReport } = await import("./daily-report");
+
+    await sendReport(LINK_REPORT, ["919811111111"], LINK_REPORT_TEST_PURPOSE, at);
+
+    expect(wa.sendWhatsAppTemplate).toHaveBeenCalledTimes(1);
+    expect(db.dailyReportSnapshot.upsert).not.toHaveBeenCalled();
   });
 });

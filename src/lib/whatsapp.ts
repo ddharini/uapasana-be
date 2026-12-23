@@ -81,7 +81,7 @@ export const WHATSAPP_TEMPLATES = {
    * mandals that grew most, {{6}} Youth Convention attending, {{7}} of them new; a "Visit
    * website" button whose URL ends in the live report's key. Utility, English.
    */
-  linkReport: () => process.env.WA_TEMPLATE_LINK_REPORT || "daily_report_live_link",
+  linkReport: () => process.env.WA_TEMPLATE_LINK_REPORT || "daily_report_changes_link",
   /** {{1}} contact's name, {{2}} event, {{3}} where everyone stays, on one line. Paused feature. */
   stayDetails: () => process.env.WA_TEMPLATE_ROOM_DETAILS || "room_details",
 };

@@ -1117,3 +1117,21 @@ model VastraOrder {
   @@index([createdAt])
   @@map("vastra_order")
 }
+
+/// The numbers the daily live-link message reported, one row per IST day
+/// (lib/daily-report.ts, `saveSnapshot`). The next day's message compares with
+/// it to say what changed since yesterday. Written only by that message, and
+/// kept as sent, so nothing about the numbers depends on rereading old rows.
+model DailyReportSnapshot {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+  /// The IST calendar day the message was for, "2026-12-23". One row a day.
+  day            String   @unique
+  /// When the message was built, for the mandals that grew most since then.
+  at             DateTime
+  registrations  Int
+  people         Int
+  cancelled      Int
+  youthAttending Int
+
+  @@map("daily_report_snapshot")
+}

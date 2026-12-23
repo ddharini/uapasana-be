@@ -3,6 +3,7 @@ import writeXlsxFile, { type Row } from "write-excel-file/node";
 
 import { prisma } from "../utils/db";
 import { EVENT_NAME } from "./event";
+import { accommodationStats } from "./accommodation-report";
 import { reportLinkKey } from "./report-link";
 import {
   WHATSAPP_TEMPLATES,
@@ -265,14 +266,18 @@ const MOVERS_SHOWN = 3;
 
 /**
  * "Surat +12, Baroda +8, Mumbai +5": the mandals with the most people registered
- * in the 24 hours before, biggest first, on one line (Meta refuses a newline in
- * a value). Counts people, as the report's lists do.
+ * since `since` (yesterday's report, or the 24 hours before when there is none),
+ * biggest first, on one line (Meta refuses a newline in a value). Counts people,
+ * as the report's lists do.
  */
-export function mandalMovers(all: ReportRegistration[], at: Date): string {
-  const since = at.getTime() - 24 * 60 * 60 * 1000;
+export function mandalMovers(
+  all: ReportRegistration[],
+  at: Date,
+  since = new Date(at.getTime() - 24 * 60 * 60 * 1000)
+): string {
   const grew = new Map<string, number>();
   for (const r of all.filter(isActive)) {
-    if (r.createdAt.getTime() < since) continue;
+    if (r.createdAt.getTime() < since.getTime()) continue;
     grew.set(r.mandal, (grew.get(r.mandal) ?? 0) + r.members.length);
   }
   const top = [...grew.entries()]
@@ -282,19 +287,112 @@ export function mandalMovers(all: ReportRegistration[], at: Date): string {
   return top.length ? top.map(([mandal, n]) => `${mandal} +${n}`).join(", ") : "none";
 }
 
+/** The counts the live link message compares from one day to the next. */
+export interface DailyCounts {
+  /** Registrations not cancelled. */
+  registrations: number;
+  /** People in them. */
+  people: number;
+  cancelled: number;
+  /** People who said they will attend the Youth Convention, not cancelled. */
+  youthAttending: number;
+}
+
+/** What the message said on an earlier day, and when. */
+export interface DailySnapshot extends DailyCounts {
+  at: Date;
+}
+
+export function countsOf(all: ReportRegistration[]): DailyCounts {
+  const active = all.filter(isActive);
+  return {
+    registrations: active.length,
+    people: active.reduce((n, r) => n + r.members.length, 0),
+    cancelled: all.length - active.length,
+    youthAttending: active.reduce((n, r) => n + r.members.filter(attendsYouth).length, 0),
+  };
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
 /**
- * The link template's {{1}}…{{7}}: the registration report's four, the mandals
- * that grew most, then the Youth Convention's attending and new. The button's
- * value is the link's key, not part of these.
+ * "12 new since yesterday": registrations made since `since` and not cancelled,
+ * counted as new, so a cancellation does not take a registration off the tally.
  */
-export function linkTemplateValues(all: ReportRegistration[], at: Date): string[] {
-  const [, attending, youthFresh] = youthTemplateValues(all, at);
+export function newSince(all: ReportRegistration[], since: Date) {
+  const fresh = all.filter(r => isActive(r) && r.createdAt.getTime() >= since.getTime());
+  return {
+    registrations: fresh.length,
+    people: fresh.reduce((n, r) => n + r.members.length, 0),
+    youthAttending: fresh.reduce((n, r) => n + r.members.filter(attendsYouth).length, 0),
+  };
+}
+
+/**
+ * The link template's {{1}}…{{10}}, as the team reads them: when; registrations,
+ * people, and what is new since yesterday's message ("32 people in 16
+ * registrations"); then the Youth Convention report's devotees attending and
+ * what is new; then the accommodation report's need for a bed and public
+ * transport, each with the people new since then. "New" counts registrations
+ * made since then and not cancelled, so a cancellation does not take one off
+ * the tally. With no earlier message, "new" counts the last 24 hours.
+ */
+export function linkTemplateValues(
+  all: ReportRegistration[],
+  at: Date,
+  previous: DailySnapshot | null = null
+): string[] {
+  const now = countsOf(all);
+  const since = previous?.at ?? new Date(at.getTime() - 24 * 60 * 60 * 1000);
+  const fresh = newSince(all, since);
+  const regs = plural(fresh.registrations, "registration", "registrations");
+  const people = plural(fresh.people, "person", "people");
+  const beds = accommodationStats(all);
+  const newBeds = accommodationStats(
+    all.filter(r => isActive(r) && r.createdAt.getTime() >= since.getTime())
+  );
   return [
-    ...templateValues(summarise(all, at)),
-    mandalMovers(all, at),
-    attending ?? "0",
-    youthFresh ?? "0 devotees",
+    formatIst(at),
+    String(now.registrations),
+    String(now.people),
+    `${people} in ${regs}`,
+    String(now.youthAttending),
+    plural(fresh.youthAttending, "devotee", "devotees"),
+    String(beds.needBed),
+    plural(newBeds.needBed, "person", "people"),
+    String(beds.publicTransport),
+    plural(newBeds.publicTransport, "person", "people"),
   ];
+}
+
+/**
+ * The last message before `day` (an IST date), or null. Read before the day's
+ * values are made, so a retry the same day compares with the day before, not
+ * with itself.
+ */
+export async function previousSnapshot(day: string): Promise<DailySnapshot | null> {
+  const row = await prisma.dailyReportSnapshot.findFirst({
+    where: { day: { lt: day } },
+    orderBy: { day: "desc" },
+  });
+  return row
+    ? {
+        at: row.at,
+        registrations: row.registrations,
+        people: row.people,
+        cancelled: row.cancelled,
+        youthAttending: row.youthAttending,
+      }
+    : null;
+}
+
+/** Keeps the day's numbers for tomorrow's message. One row a day; a retry overwrites it. */
+export async function saveSnapshot(day: string, at: Date, counts: DailyCounts) {
+  await prisma.dailyReportSnapshot.upsert({
+    where: { day },
+    create: { day, at, ...counts },
+    update: { at, ...counts },
+  });
 }
 
 export const reportFileName = (report: DailyReport) =>
@@ -663,6 +761,12 @@ export interface BuiltReport {
   values: string[];
   /** For the log line. */
   summary: string;
+  /**
+   * The day's numbers, kept for tomorrow's "since yesterday". Saved only by the
+   * scheduled send (`sendReportIfDue`), never by a test send, so a test run
+   * cannot become the figure tomorrow compares with.
+   */
+  snapshot?: { day: string; counts: DailyCounts };
 }
 
 export interface ReportKind {
@@ -712,8 +816,9 @@ export const YOUTH_REPORT: ReportKind = {
 };
 
 /**
- * The live link (lib/report-link.ts) with the day's numbers, instead of a file.
- * Template `daily_report_live_link`: Utility, English, no header, a "Visit
+ * The live link (lib/report-link.ts) with the day's numbers and what changed
+ * since yesterday's message, instead of a file. Template `daily_report_changes_link`
+ * (WA_TEMPLATE_LINK_REPORT): Utility, English, no header, ten values, a "Visit
  * website" button whose URL ends in the link's key.
  */
 export const LINK_REPORT: ReportKind = {
@@ -724,8 +829,13 @@ export const LINK_REPORT: ReportKind = {
   config: linkReportConfig,
   build: async at => {
     const registrations = await loadRegistrations();
-    const values = linkTemplateValues(registrations, at);
-    return { values, summary: `${values[1]} registrations, ${values[2]} people, link` };
+    const day = istClock(at).date;
+    const values = linkTemplateValues(registrations, at, await previousSnapshot(day));
+    return {
+      values,
+      summary: `${values[1]} registrations, ${values[3]} people, link`,
+      snapshot: { day, counts: countsOf(registrations) },
+    };
   },
   buttonUrl: reportLinkKey,
 };
@@ -839,6 +949,12 @@ export async function sendReportIfDue(kind: ReportKind, now = new Date()): Promi
     else console.error(`[Daily report] ${kind.name}, ${result.to}: ${result.error}`);
   }
   const sent = results.filter(result => result.waMessageId).length;
+  // Only when someone got it: tomorrow's "since yesterday" is what the team was told.
+  if (report.snapshot && sent > 0) {
+    await saveSnapshot(report.snapshot.day, now, report.snapshot.counts).catch(error =>
+      console.error(`[Daily report] ${kind.name}: could not save today's figures:`, error)
+    );
+  }
   console.log(
     `[Daily report] ${kind.name} ${date}: sent to ${sent} of ${due.length} (${report.summary}).`
   );
