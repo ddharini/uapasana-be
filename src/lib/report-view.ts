@@ -1,4 +1,5 @@
 import { accommodationSheets, accommodationStats, accommodationWorkbook } from "./accommodation-report";
+import { kitchenSheets, kitchenStats, kitchenWorkbook } from "./kitchen-report";
 import {
   formatIst,
   istClock,
@@ -19,7 +20,7 @@ import {
  * model), plus the numbers the daily message carries.
  */
 
-export const REPORT_VIEWS = ["registrations", "youth", "accommodation"] as const;
+export const REPORT_VIEWS = ["registrations", "youth", "accommodation", "kitchen"] as const;
 export type ReportView = (typeof REPORT_VIEWS)[number];
 
 export const isReportView = (value: unknown): value is ReportView =>
@@ -82,6 +83,21 @@ export async function reportView(report: ReportView): Promise<ReportViewData> {
     };
   }
 
+  if (report === "kitchen") {
+    const stats = kitchenStats(registrations);
+    return {
+      report,
+      title: "Kitchen",
+      ...asOf,
+      stats: [
+        { label: "Breakfasts", value: String(stats.breakfast) },
+        { label: "Lunches", value: String(stats.lunch) },
+        { label: "Dinners", value: String(stats.dinner) },
+      ],
+      sheets: kitchenSheets(registrations),
+    };
+  }
+
   if (report === "youth") {
     const [, attending = "0", fresh = "0 devotees"] = youthTemplateValues(registrations, at);
     return {
@@ -123,6 +139,8 @@ export async function reportViewWorkbook(report: ReportView) {
   const day = istClock(at).date;
   if (report === "accommodation")
     return { bytes: await accommodationWorkbook(registrations), filename: `accommodation-report-${day}.xlsx` };
+  if (report === "kitchen")
+    return { bytes: await kitchenWorkbook(registrations), filename: `kitchen-report-${day}.xlsx` };
   return report === "youth"
     ? { bytes: await youthWorkbook(registrations, at), filename: `youth-convention-report-${day}.xlsx` }
     : { bytes: await reportWorkbook(registrations, at), filename: `registration-report-${day}.xlsx` };
