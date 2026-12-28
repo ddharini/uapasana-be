@@ -127,7 +127,6 @@ export const MANDALS = [
   "Kochi",
   "Morbi",
   "Dhari",
-  "Dhari College",
   "Bhingrad",
   "Manavadar",
   "Rajkot",
