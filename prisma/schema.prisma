@@ -1087,6 +1087,46 @@ model AccessChange {
 /// One row per person: a mobile number plus the name typed against it, so a
 /// family sharing one phone answers once each, and someone who changes their
 /// mind sends the form again and their answer is replaced, not duplicated.
+/// A guest the team adds by hand, on one of two lists (`kind`): "vip" — VIP
+/// guests (2026-12-18), numbered VIP-001, red pass — or "guest" — Guests
+/// (2026-12-28), numbered GUEST-001, blue pass. A name and a phone number,
+/// nothing else asked of them (owner, 2026-12-28). Not a Registration — no
+/// mandal, dates, travel or bed — so they are in none of the counts or reports.
+/// Both lists are one model and one module (lib/guests.ts), so a third list is
+/// a line in GUEST_KINDS, not a copy.
+model Guest {
+  id   String @id @default(auto()) @map("_id") @db.ObjectId
+  /// "vip" | "guest" (GUEST_KINDS). Never changes: moving someone between
+  /// lists would change the colour of a pass already printed.
+  kind String
+  /// "VIP-001" / "GUEST-001", from the kind's counter; never reused, even after a removal.
+  code String @unique
+
+  /// In English letters, like every name in the app.
+  name   String
+  /// E.164.
+  mobile String
+
+  /// What the team arranged, shown to whoever scans the pass. All optional.
+  escortName   String?
+  escortMobile String?
+  seating      String?
+  notes        String?
+
+  /// Marked at the gate from the scan page by a team member who may check
+  /// people in. A second scan then says so: how a forwarded pass shows up.
+  arrivedAt     DateTime?
+  arrivedByName String?
+
+  createdById   String? @db.ObjectId
+  createdByName String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([kind, createdAt])
+  @@map("guest")
+}
+
 model VastraOrder {
   id String @id @default(auto()) @map("_id") @db.ObjectId
 

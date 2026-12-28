@@ -6,7 +6,7 @@ import { type Counter, withCodes } from "./registration-codes";
 
 /** A counter per kind, starting from 0 like a fresh database. */
 function counters() {
-  const values: Record<Counter, number> = { registration: 0, person: 0, family: 0 };
+  const values: Record<Counter, number> = { registration: 0, person: 0, family: 0, vip: 0, guest: 0 };
   return async (counter: Counter, count: number) =>
     Array.from({ length: count }, () => ++values[counter]);
 }

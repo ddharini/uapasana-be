@@ -11,10 +11,10 @@ import { formatFamilyCode, formatPersonCode, isFamilyCode } from "./event";
  *
  * Each kind comes from its own counter document in the `counter` collection:
  * "person", "family", and "registration" (the internal `sequence`, which only
- * orders registrations).
+ * orders registrations). VIP guests and Guests (lib/guests.ts) are numbered from "vip" and "guest".
  */
 
-export type Counter = "registration" | "person" | "family";
+export type Counter = "registration" | "person" | "family" | "vip" | "guest";
 
 /**
  * `count` new numbers from a counter, in one atomic step on the server
@@ -62,7 +62,7 @@ export async function withCodes<T extends { type: string; members: { id: string 
   data: T,
   previous?: Saved,
   take: typeof takeNumbers = takeNumbers
-): Promise<T & { code: string; members: (T["members"][number] & { code: string })[] }> {
+): Promise<Omit<T, "members"> & { code: string; members: (T["members"][number] & { code: string })[] }> {
   const kept = new Map(previous?.members.filter(m => m.code).map(m => [m.id, m.code as string]));
   const fresh = await take("person", data.members.filter(m => !kept.has(m.id)).length);
   const members = data.members.map(m => ({ ...m, code: kept.get(m.id) ?? formatPersonCode(fresh.shift()!) }));

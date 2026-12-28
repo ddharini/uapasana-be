@@ -264,3 +264,14 @@ const numbered = (n: number) => (100 + n).toString().padStart(4, "0");
 export const formatPersonCode = (n: number, sample = false) => `${sample ? "DMS" : "DM"}-${numbered(n)}`;
 export const formatFamilyCode = (n: number, sample = false) => `${sample ? "DMS" : "DM"}-F-${numbered(n)}`;
 export const isFamilyCode = (code: string) => /^DMS?-F-/.test(code);
+
+/**
+ * VIP guests (lib/vip.ts) are numbered "VIP-001", "VIP-002"… from their own
+ * counter, so a VIP number says what it is out loud at the gate and can never
+ * meet a DM number (a range such as "from 3001" would, once registrations got
+ * that far).
+ */
+export const formatVipCode = (n: number) => `VIP-${n.toString().padStart(3, "0")}`;
+
+/** Guests (lib/guests.ts), the other hand-added list: "GUEST-001"…, its own counter. */
+export const formatGuestCode = (n: number) => `GUEST-${n.toString().padStart(3, "0")}`;

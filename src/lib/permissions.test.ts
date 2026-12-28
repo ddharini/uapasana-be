@@ -25,6 +25,10 @@ const BEFORE: Record<Permission, ("admin" | "sanchalak")[]> = {
   "registrations.edit": ["admin", "sanchalak"],
   "registrations.status": ["admin"],
   "registrations.vouch": ["admin", "sanchalak"],
+  // Added 2026-12-18 with VIP guests; there was no "before", so admins only.
+  "vip.manage": ["admin"],
+  // Added 2026-12-28 with Guests, the same way.
+  "guests.manage": ["admin"],
   // Added 2026-12-10 with the outfits form; there was no "before", so admins only.
   "vastra.view": ["admin"],
   "vastra.delete": ["admin"],
@@ -89,6 +93,9 @@ describe("a sanchalak is never given what is not scoped to their mandal", () => 
 
   it("the list of unscoped permissions is what we think it is", () => {
     expect(unscoped).toEqual([
+      // VIPs and guests are the whole event's, not one mandal's.
+      "vip.manage",
+      "guests.manage",
       // Outfit answers carry no mandal (the form is Ahmedabad's alone), so
       // there is nothing to scope a sanchalak to.
       "vastra.view",

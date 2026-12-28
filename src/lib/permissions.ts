@@ -80,6 +80,23 @@ export const PERMISSIONS = [
 
 
   {
+    key: "vip.manage",
+    area: "VIP guests",
+    label: "Add VIP guests and print their passes",
+    hint: "A VIP is a name and a phone number, numbered VIP-001, with a red pass and a QR code.",
+    // Not scoped by mandal: a VIP is the whole event's guest.
+    sanchalak: false,
+  },
+  {
+    key: "guests.manage",
+    area: "Guests",
+    label: "Add guests and print their passes",
+    hint: "A guest is a name and a phone number, numbered GUEST-001, with a blue pass and a QR code.",
+    // Not scoped by mandal, like VIPs.
+    sanchalak: false,
+  },
+
+  {
     key: "vastra.view",
     area: "Outfits (Ahmedabad)",
     label: "See who wants the Dashabdi outfits tailored",
