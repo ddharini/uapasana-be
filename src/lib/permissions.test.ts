@@ -29,6 +29,8 @@ const BEFORE: Record<Permission, ("admin" | "sanchalak")[]> = {
   "vip.manage": ["admin"],
   // Added 2026-12-28 with Guests, the same way.
   "guests.manage": ["admin"],
+  "attendance.scan": ["admin"],
+  "attendance.view": ["admin"],
   // Added 2026-12-10 with the outfits form; there was no "before", so admins only.
   "vastra.view": ["admin"],
   "vastra.delete": ["admin"],
@@ -96,6 +98,9 @@ describe("a sanchalak is never given what is not scoped to their mandal", () => 
       // VIPs and guests are the whole event's, not one mandal's.
       "vip.manage",
       "guests.manage",
+      // The gate is the whole event's, not one mandal's.
+      "attendance.scan",
+      "attendance.view",
       // Outfit answers carry no mandal (the form is Ahmedabad's alone), so
       // there is nothing to scope a sanchalak to.
       "vastra.view",

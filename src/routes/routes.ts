@@ -13,6 +13,7 @@ import { coordinatorRouter } from "./coordinatorRoutes";
 import { webhookRouter } from "./webhookRoutes";
 import { liveReportRouter } from "./liveReportRoutes";
 import { guestRouter } from "./guestRoutes";
+import { attendanceRouter } from "./attendanceRoutes";
 
 export const router = express.Router();
 
@@ -45,3 +46,4 @@ router.use("/webhooks", webhookRouter);
 router.use("/live-report", liveReportRouter);
 router.use("/vip", guestRouter("vip"));
 router.use("/guests", guestRouter("guest"));
+router.use("/attendance", attendanceRouter());

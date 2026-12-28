@@ -1175,3 +1175,32 @@ model DailyReportSnapshot {
 
   @@map("daily_report_snapshot")
 }
+
+/// One row per person per event day that a volunteer counted in at the gate
+/// (lib/attendance.ts, 2026-12-28). The count is the number of rows for a
+/// day: an estimate of who came, one per person, never one per scan.
+///
+/// `memberId` is the person's `RegistrationMember.id` (stable across edits),
+/// so a person is counted once a day however many times the pass is shown.
+/// The name, mandal and gender are copied in when counted, so the day's list
+/// reads the same even after the registration is edited or cancelled.
+model Attendance {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  registrationId String   @db.ObjectId
+  memberId       String
+  /// "2027-01-29". One of EVENT_DAYS, chosen by the volunteer at the gate.
+  day            String
+  personCode     String?
+  name           String
+  mandal         String
+  gender         String?
+  scannedAt      DateTime @default(now())
+  scannedById    String?  @db.ObjectId
+  scannedByName  String?
+
+  /// The unique index is what stops two volunteers counting one person twice
+  /// on the same day at the same instant: the second insert fails (P2002).
+  @@unique([registrationId, memberId, day])
+  @@index([day, scannedAt])
+  @@map("attendance")
+}

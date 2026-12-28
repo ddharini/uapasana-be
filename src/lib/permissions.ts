@@ -97,6 +97,21 @@ export const PERMISSIONS = [
   },
 
   {
+    key: "attendance.scan",
+    area: "Attendance",
+    label: "Scan entry passes at the gate and count people in",
+    hint: "Also undoes a mistaken count. A scanner needs an account with this permission.",
+    // Counting is not mandal-scoped: the gate is for the whole event.
+    sanchalak: false,
+  },
+  {
+    key: "attendance.view",
+    area: "Attendance",
+    label: "See the count of people per day",
+    sanchalak: false,
+  },
+
+  {
     key: "vastra.view",
     area: "Outfits (Ahmedabad)",
     label: "See who wants the Dashabdi outfits tailored",
