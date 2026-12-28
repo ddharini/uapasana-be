@@ -25,6 +25,35 @@ export const attendanceDay = z.enum(ATTENDANCE_DAYS, {
   error: "Choose one of the event days",
 });
 
+/**
+ * The event day a count is made on, from the server's clock in India time, or
+ * null when today is not an event day. The volunteer never picks the day: a
+ * scan counts on the day it happens, and on no other day.
+ */
+export function attendanceDayFor(now: Date = new Date()): (typeof ATTENDANCE_DAYS)[number] | null {
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  return (ATTENDANCE_DAYS as readonly string[]).includes(today)
+    ? (today as (typeof ATTENDANCE_DAYS)[number])
+    : null;
+}
+
+/**
+ * A number typed off a pass, put in the form the server stores: capitals, no
+ * spaces, and the hyphen put back — "dm 0142", "DM0142" and "dm-0142" are all
+ * "DM-0142". Anything else is returned as typed, so a family number ("DM-F-0524")
+ * or a wrong one still reaches the lookup and is refused there.
+ */
+export function normaliseTypedCode(typed: string): string {
+  const compact = typed.trim().toUpperCase().replace(/\s+/g, "");
+  const match = /^(DM)-?(\d{4})$/.exec(compact);
+  return match ? `${match[1]}-${match[2]}` : compact;
+}
+
 const signature = (registrationId: string, memberId: string, secret: string) =>
   createHmac("sha256", secret)
     .update(`attend-pass:${registrationId}:${memberId}`)

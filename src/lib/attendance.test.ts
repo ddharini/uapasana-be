@@ -4,9 +4,11 @@ vi.mock("../utils/db", () => ({ prisma: {} }));
 
 import {
   attendanceDay,
+  attendanceDayFor,
   entryPassFromToken,
   entryPassToken,
   isCountable,
+  normaliseTypedCode,
   summariseDays,
   toEntryPassDto,
 } from "./attendance";
@@ -51,6 +53,23 @@ describe("the day a count is made on", () => {
     expect(attendanceDay.safeParse("2027-01-29").success).toBe(true);
     expect(attendanceDay.safeParse("2027-01-28").success).toBe(false);
     expect(attendanceDay.safeParse("2027-02-02").success).toBe(false);
+  });
+});
+
+describe("the day counted on is today's, in India", () => {
+  it("is the event day on that day in India, whatever the UTC date", () => {
+    // 23:30 UTC on 28 Jan is 05:00 on 29 Jan in India.
+    expect(attendanceDayFor(new Date("2027-01-28T23:30:00Z"))).toBe("2027-01-29");
+    // 18:40 UTC on 29 Jan is 00:10 on 30 Jan in India.
+    expect(attendanceDayFor(new Date("2027-01-29T18:40:00Z"))).toBe("2027-01-30");
+    // 1 Feb in India, last event day.
+    expect(attendanceDayFor(new Date("2027-02-01T06:00:00Z"))).toBe("2027-02-01");
+  });
+
+  it("is null before the first event day, after the last, and on the day before", () => {
+    expect(attendanceDayFor(new Date("2027-01-28T10:00:00Z"))).toBeNull();
+    expect(attendanceDayFor(new Date("2027-02-01T19:00:00Z"))).toBeNull();
+    expect(attendanceDayFor(new Date("2026-12-28T16:00:00Z"))).toBeNull();
   });
 });
 
@@ -114,5 +133,18 @@ describe("the count", () => {
     });
     expect(d30).toMatchObject({ counted: 1, male: 0, female: 0 });
     expect(d31.counted).toBe(0);
+  });
+});
+
+describe("a number typed off the pass", () => {
+  it("is put in the stored form, however it was typed", () => {
+    expect(normaliseTypedCode(" dm 0142 ")).toBe("DM-0142");
+    expect(normaliseTypedCode("DM0142")).toBe("DM-0142");
+    expect(normaliseTypedCode("dm-0142")).toBe("DM-0142");
+  });
+
+  it("leaves a family number or a nonsense value as typed, for the lookup to refuse", () => {
+    expect(normaliseTypedCode("dm-f-0524")).toBe("DM-F-0524");
+    expect(normaliseTypedCode("hello")).toBe("HELLO");
   });
 });

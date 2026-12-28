@@ -70,8 +70,10 @@ export function attendanceRouter() {
    *     summary: Count a person in on an event day
    *     description: >
    *       The gate scanner's call. Give the scanned `token`, or the number printed
-   *       on the pass as `code`, and the day. Answers `status: "counted"` the first
-   *       time and `"already"` (with the first scan's time) after that.
+   *       on the pass as `code`. The day is today in India, decided by the server:
+   *       on any other day the answer is 409 COUNTING_CLOSED. Answers
+   *       `status: "counted"` the first time and `"already"` (with `firstCountedAt`)
+   *       after that, and a repeat is never counted twice.
    *     tags: [Attendance]
    *     requestBody:
    *       required: true
@@ -79,15 +81,14 @@ export function attendanceRouter() {
    *         application/json:
    *           schema:
    *             type: object
-   *             required: [day]
    *             properties:
    *               token: { type: string }
    *               code: { type: string }
-   *               day: { type: string, enum: ["2027-01-29", "2027-01-30", "2027-01-31", "2027-02-01"] }
    *     responses:
    *       200: { description: "`{ status, attendance, person }`" }
    *       400: { description: VALIDATION_ERROR }
    *       404: { description: NOT_FOUND — no such pass or number }
+   *       409: { description: COUNTING_CLOSED — today is not an event day }
    *       403: { description: NO_PERMISSION — needs attendance.scan }
    */
   router.post("/check-in", requirePermission("attendance.scan"), checkIn);

@@ -1,11 +1,14 @@
 import { Request, Response } from "express";
-import { Prisma } from "@prisma/client";
+import { Prisma, type Registration, type RegistrationMember } from "@prisma/client";
 import { z } from "zod";
 
 import {
   attendanceDay,
+  attendanceDayFor,
+  ATTENDANCE_DAYS,
   entryPassFromToken,
   isCountable,
+  normaliseTypedCode,
   summariseDays,
   toAttendanceDto,
   toEntryPassDto,
@@ -34,7 +37,6 @@ const checkInSchema = z
     token: z.string().trim().max(200).optional(),
     /** Or the number printed on the pass, typed in by the volunteer. */
     code: z.string().trim().max(20).optional(),
-    day: attendanceDay,
   })
   .refine(v => Boolean(v.token) !== Boolean(v.code), {
     message: "Scan the pass, or type its number, not both",
@@ -42,7 +44,11 @@ const checkInSchema = z
   });
 
 /** The registration and person a token or a typed number points at, or null. */
-async function resolvePerson(input: { token?: string; code?: string }) {
+async function resolvePerson(input: { token?: string; code?: string }): Promise<
+  | { registration: Registration; member: RegistrationMember }
+  | { ambiguous: true }
+  | null
+> {
   if (input.token) {
     const ref = entryPassFromToken(input.token);
     if (!ref || !isObjectId(ref.registrationId)) return null;
@@ -52,11 +58,18 @@ async function resolvePerson(input: { token?: string; code?: string }) {
     const member = registration?.members.find(m => m.id === ref.memberId);
     return registration && member ? { registration, member } : null;
   }
+  const code = normaliseTypedCode(input.code ?? "");
   const registration = await prisma.registration.findFirst({
-    where: { members: { some: { code: input.code } } },
+    where: { members: { some: { code } } },
   });
-  const member = registration?.members.find(m => m.code === input.code);
-  return registration && member ? { registration, member } : null;
+  const member = registration?.members.find(m => m.code === code);
+  if (registration && member) return { registration, member };
+  // A family's own number ("DM-F-0524") is not on any one person. A family of
+  // one can count; a bigger family must scan the person's own pass.
+  const family = await prisma.registration.findFirst({ where: { code } });
+  if (family && family.members.length === 1) return { registration: family, member: family.members[0] };
+  if (family) return { ambiguous: true as const };
+  return null;
 }
 
 export const attendanceController = () => {
@@ -113,6 +126,17 @@ export const attendanceController = () => {
    * sees the person was counted rather than a failure.
    */
   const checkIn = async (req: Request, res: Response): Promise<void> => {
+    // The day comes from the server's clock, first: counting is closed on any
+    // other day, so nothing about a pass is looked at then.
+    const day = attendanceDayFor();
+    if (!day) {
+      res.status(409).json({
+        success: false,
+        code: "COUNTING_CLOSED",
+        message: `Counting is open on event days only: ${ATTENDANCE_DAYS[0]} to ${ATTENDANCE_DAYS[ATTENDANCE_DAYS.length - 1]}.`,
+      });
+      return;
+    }
     const parsed = checkInSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -123,8 +147,16 @@ export const attendanceController = () => {
       });
       return;
     }
-    const { day, token, code } = parsed.data;
+    const { token, code } = parsed.data;
     const found = await resolvePerson({ token, code });
+    if (found && "ambiguous" in found) {
+      res.status(409).json({
+        success: false,
+        code: "AMBIGUOUS_CODE",
+        message: "This number is the family's. Scan the person's own pass.",
+      });
+      return;
+    }
     if (!found || !isCountable(found.registration)) {
       res.status(404).json({
         success: false,
@@ -178,6 +210,8 @@ export const attendanceController = () => {
       success: true,
       data: {
         status: counted ? "counted" : "already",
+        // The first time this person was counted on this day: shown on a repeat scan.
+        firstCountedAt: row.scannedAt.toISOString(),
         attendance: toAttendanceDto(row),
         person: toEntryPassDto(registration, member),
       },
